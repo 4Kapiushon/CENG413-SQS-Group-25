@@ -1,0 +1,31 @@
+# Stage 1: install the pinned dependencies into an isolated folder
+FROM python:3.12-slim-bookworm AS builder
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
+
+# Stage 2: small runtime image
+FROM python:3.12-slim-bookworm AS runtime
+WORKDIR /app
+
+# Apply OS security updates, then create an unprivileged user (uid 65532)
+RUN apt-get update \
+ && apt-get -y upgrade \
+ && rm -rf /var/lib/apt/lists/* \
+ && groupadd -r -g 65532 appgroup \
+ && useradd -r -u 65532 -g appgroup appuser
+
+COPY --from=builder /install /usr/local
+COPY --chown=65532:65532 main.py .
+
+# Never run as root
+USER 65532:65532
+
+ENV PORT=8080
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=3s CMD python -c \
+  "import os, urllib.request; urllib.request.urlopen('http://localhost:%s/healthz' % os.environ.get('PORT', '8080'))"
+
+# python is PID 1, so SIGTERM reaches uvicorn and it shuts down gracefully
+CMD ["python", "main.py"]

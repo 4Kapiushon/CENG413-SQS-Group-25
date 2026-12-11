@@ -8,10 +8,12 @@ RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
 FROM python:3.12-slim-bookworm AS runtime
 WORKDIR /app
 
-# Apply OS security updates, then create an unprivileged user (uid 65532)
+# Apply OS security updates, remove pip (not needed at runtime; the base image's
+# pip 25.0.1 had 5 known CVEs in the image scan), then create an unprivileged user (uid 65532)
 RUN apt-get update \
  && apt-get -y upgrade \
  && rm -rf /var/lib/apt/lists/* \
+ && pip uninstall -y pip \
  && groupadd -r -g 65532 appgroup \
  && useradd -r -u 65532 -g appgroup appuser
 

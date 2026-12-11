@@ -1,0 +1,3 @@
+# Local cache of VibeHub guidance packs (per developer, re-fetched by rev).
+# Kept out of git so a commit can never change what an agent reads as platform guidance.
+packs/

@@ -1,6 +1,7 @@
 # Agent entry
 
-Read `README.md` and `docs/FEATURES.md` before large changes.
+Read `README.md` and `docs/FEATURES.md` before large changes, and `docs/DECISIONS.md`
+before tracker or database work (build order, status rules, runtime rules).
 New capability → add/update **one** row in `docs/FEATURES.md` in the same change-set as the code.
 Prefer the paths in FEATURES over re-listing the whole repo.
 

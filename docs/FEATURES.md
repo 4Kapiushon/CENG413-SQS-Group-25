@@ -10,4 +10,4 @@ One line per capability. Status: planned · wip · shipped · deprecated.
 | api-info | shipped | `GET /api/info`: version + linked components as yes/no, never values | main.py | — | — | main.py `info` |
 | api-docs | shipped | `/docs`, `/redoc`, `/openapi.json`; off with `API_DOCS_ENABLED=false` | main.py | — | — | main.py `api_docs_settings` |
 | security-headers | shipped | nosniff, no framing, referrer policy on every response | main.py | — | — | main.py `SECURITY_HEADERS` |
-| tracker | planned | Projects, epics, requirements, sprints, test cases, test runs | — | auth, postgres | — | — |
+| tracker | planned | Projects, epics, requirements, sprints, test cases, test runs | — | postgres | — | — |

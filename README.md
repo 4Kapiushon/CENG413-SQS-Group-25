@@ -83,6 +83,9 @@ TEST_DATABASE_URL=postgresql://postgres:test@127.0.0.1:55432/postgres pytest
 docker stop tracker-pg    # --rm removes it
 ```
 
+The `/tracker` page tests run the page's own script in Node.js (any recent version on
+`PATH`) to check every URL it requests; without Node they are skipped.
+
 ## Configuration (environment variables only)
 
 | Variable | Meaning | Default |

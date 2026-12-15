@@ -34,7 +34,12 @@
   textarea { min-height: 3.5rem; resize: vertical; }
   .filters { display: flex; gap: .75rem; flex-wrap: wrap; align-items: center; font-size: .9rem; }
   .filters label { display: flex; gap: .35rem; align-items: center; }
-  #error { color: var(--err); margin: .5rem 1.5rem 0; }
+  #error { position: sticky; top: 0; z-index: 10; display: flex; gap: .75rem; align-items: baseline;
+           margin: 0; padding: .6rem 1.5rem; background: #ffebe9; color: var(--err);
+           border-bottom: 1px solid var(--err); }
+  #error[hidden] { display: none; }
+  #error-text { flex: 1; overflow-wrap: anywhere; }
+  li.load-error { color: var(--err); }
   details summary { cursor: pointer; color: var(--muted); font-size: .85rem; }
 </style>
 </head>
@@ -43,7 +48,11 @@
   <h1>Requirements, sprints and tests tracker</h1>
   <p class="banner">Demo data only: there is no login yet, so anyone with this link can see and change the data.</p>
 </header>
-<p id="error" role="alert" hidden></p>
+<div id="error" role="alert" hidden>
+  <strong>Error:</strong>
+  <span id="error-text"></span>
+  <button type="button" id="error-close">Dismiss</button>
+</div>
 
 <main>
   <section aria-labelledby="projects-heading">
@@ -117,7 +126,11 @@
 
 <script>
 "use strict";
-// All user text is inserted with textContent, never innerHTML, so it cannot run as HTML.
+// Rules for this page (test_tracker.py checks them):
+//  - All user text is inserted with textContent, never innerHTML, so it cannot run as HTML.
+//  - Every request URL is built by apiUrl() from path segments and a params object, with
+//    encodeURIComponent and URLSearchParams. URLs are never joined by hand.
+//  - fetch() is called only inside api(); every failure is shown in the error banner.
 
 const $ = (id) => document.getElementById(id);
 let currentProject = null;
@@ -130,26 +143,65 @@ function el(tag, text, className) {
   return node;
 }
 
+// --- Errors: always visible -------------------------------------------------------
+
 function showError(error) {
-  $("error").textContent = error ? error.message : "";
-  $("error").hidden = !error;
+  if (!error) {
+    $("error-text").textContent = "";
+    $("error").hidden = true;
+    return;
+  }
+  $("error-text").textContent = error.message || String(error);
+  $("error").hidden = false;
 }
 
-async function api(path, options) {
-  const response = await fetch(path, {
-    headers: { "Content-Type": "application/json" },
-    ...options,
-  });
-  const body = await response.json().catch(() => null);
-  if (!response.ok) {
-    let message = "Request failed (" + response.status + ")";
-    if (body && typeof body.detail === "string") message = body.detail;
-    else if (body && Array.isArray(body.detail)) {
-      message = body.detail.map((d) => (d.loc || []).slice(1).join(".") + ": " + d.msg).join("; ");
+$("error-close").addEventListener("click", () => showError(null));
+// Anything not caught elsewhere still reaches the banner instead of failing silently.
+window.addEventListener("unhandledrejection", (event) => showError(event.reason));
+window.addEventListener("error", (event) => showError(event.error || new Error(event.message)));
+
+// --- API --------------------------------------------------------------------------
+
+// apiUrl(["projects", 3, "epics"], { include_archived: true, limit: 200 })
+//   -> "/api/projects/3/epics" plus "include_archived=true&limit=200" as its query.
+// Params that are undefined, null or "" are left out.
+function apiUrl(segments, params) {
+  const path = "/api/" + segments.map((segment) => encodeURIComponent(String(segment))).join("/");
+  const url = new URL(path, window.location.origin);
+  for (const [key, value] of Object.entries(params || {})) {
+    if (value !== undefined && value !== null && value !== "") {
+      url.searchParams.set(key, String(value));
     }
-    throw new Error(message);
   }
-  return body;
+  return url.pathname + url.search;
+}
+
+function errorDetail(data) {
+  if (data && typeof data.detail === "string") return data.detail;
+  if (data && Array.isArray(data.detail)) {
+    return data.detail.map((d) => (d.loc || []).join(".") + ": " + d.msg).join("; ");
+  }
+  return "no details";
+}
+
+async function api(segments, { params, method = "GET", body } = {}) {
+  const url = apiUrl(segments, params);
+  const init = { method };
+  if (body !== undefined) {
+    init.headers = { "Content-Type": "application/json" };
+    init.body = JSON.stringify(body);
+  }
+  let response;
+  try {
+    response = await fetch(url, init);
+  } catch (networkError) {
+    throw new Error(method + " " + url + " could not reach the server: " + networkError.message);
+  }
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(method + " " + url + " failed (" + response.status + "): " + errorDetail(data));
+  }
+  return data;
 }
 
 function formBody(form) {
@@ -162,15 +214,19 @@ function formBody(form) {
 }
 
 // A paged list: "Load more" follows next_after from the API.
-function pagedList({ listId, moreId, url, params, render, empty }) {
+// If a page cannot be loaded, the list says so and the banner shows why.
+function pagedList({ listId, moreId, segments, params, render, empty }) {
   const state = { next: null };
   const list = $(listId), more = $(moreId);
   async function load(reset) {
-    if (reset) { list.replaceChildren(); state.next = null; }
-    const query = new URLSearchParams(params());
-    query.set("limit", "50");
-    if (state.next !== null) query.set("after", String(state.next));
-    const page = await api(url() + "?" + query);
+    if (reset) { list.replaceChildren(); state.next = null; more.hidden = true; }
+    let page;
+    try {
+      page = await api(segments(), { params: { ...params(), limit: 50, after: state.next } });
+    } catch (error) {
+      list.append(el("li", "Could not load this list (see the error above).", "load-error"));
+      throw error;
+    }
     for (const item of page.items) list.append(render(item));
     if (reset && page.items.length === 0) list.append(el("li", empty, "muted"));
     state.next = page.next_after;
@@ -180,13 +236,11 @@ function pagedList({ listId, moreId, url, params, render, empty }) {
   return load;
 }
 
-async function fetchAll(url) {
+async function fetchAll(segments, params) {
   const items = [];
   let after = null;
   do {
-    const query = new URLSearchParams({ limit: "200" });
-    if (after !== null) query.set("after", String(after));
-    const page = await api(url + "?" + query);
+    const page = await api(segments, { params: { ...params, limit: 200, after } });
     items.push(...page.items);
     after = page.next_after;
   } while (after !== null);
@@ -197,7 +251,7 @@ async function fetchAll(url) {
 
 const loadProjects = pagedList({
   listId: "projects-list", moreId: "projects-more", empty: "No projects yet.",
-  url: () => "/api/projects",
+  segments: () => ["projects"],
   params: () => ({ include_archived: $("projects-archived").checked }),
   render: (project) => {
     const li = el("li");
@@ -216,7 +270,7 @@ const loadProjects = pagedList({
 
 async function selectProject(projectId) {
   showError(null);
-  currentProject = await api("/api/projects/" + projectId);
+  currentProject = await api(["projects", projectId]);
   for (const button of document.querySelectorAll("#projects-list button.link")) {
     button.setAttribute("aria-current", button.dataset.projectId === String(projectId) ? "true" : "false");
   }
@@ -229,15 +283,16 @@ async function selectProject(projectId) {
   for (const form of [$("epic-form"), $("requirement-form")]) {
     for (const control of form.elements) control.disabled = archived;
   }
-  await refreshEpicOptions();
-  await Promise.all([loadEpics(true), loadRequirements(true)]);
+  // Each section loads on its own: one failing request must not blank the others.
+  await refreshEpicOptions().catch(showError);
+  await Promise.all([loadEpics(true).catch(showError), loadRequirements(true).catch(showError)]);
 }
 
 $("project-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   try {
     showError(null);
-    const project = await api("/api/projects", { method: "POST", body: JSON.stringify(formBody(event.target)) });
+    const project = await api(["projects"], { method: "POST", body: formBody(event.target) });
     event.target.reset();
     await loadProjects(true);
     await selectProject(project.id);
@@ -247,7 +302,7 @@ $("project-form").addEventListener("submit", async (event) => {
 $("project-archive").addEventListener("click", async () => {
   try {
     const action = currentProject.archived_at ? "unarchive" : "archive";
-    await api("/api/projects/" + currentProject.id + "/" + action, { method: "POST" });
+    await api(["projects", currentProject.id, action], { method: "POST" });
     await loadProjects(true);
     await selectProject(currentProject.id);
   } catch (error) { showError(error); }
@@ -259,12 +314,11 @@ $("projects-archived").addEventListener("change", () => loadProjects(true).catch
 
 const loadEpics = pagedList({
   listId: "epics-list", moreId: "epics-more", empty: "No epics.",
-  url: () => "/api/projects/" + currentProject.id + "/epics",
-  params: () => {
-    const params = { include_archived: $("epics-archived").checked };
-    if ($("epics-priority").value) params.priority = $("epics-priority").value;
-    return params;
-  },
+  segments: () => ["projects", currentProject.id, "epics"],
+  params: () => ({
+    include_archived: $("epics-archived").checked,
+    priority: $("epics-priority").value,
+  }),
   render: (epic) => {
     const li = el("li");
     const row = el("div", null, "row");
@@ -276,7 +330,8 @@ const loadEpics = pagedList({
     toggle.disabled = Boolean(currentProject.archived_at);
     toggle.addEventListener("click", async () => {
       try {
-        await api("/api/epics/" + epic.id + "/" + (epic.archived_at ? "unarchive" : "archive"), { method: "POST" });
+        const action = epic.archived_at ? "unarchive" : "archive";
+        await api(["epics", epic.id, action], { method: "POST" });
         await refreshEpicOptions();
         await Promise.all([loadEpics(true), loadRequirements(true)]);
       } catch (error) { showError(error); }
@@ -291,7 +346,7 @@ const loadEpics = pagedList({
 async function refreshEpicOptions() {
   // Titles for every epic (archived too, so existing requirements still show theirs);
   // only active epics can be chosen for a new requirement.
-  const epics = await fetchAll("/api/projects/" + currentProject.id + "/epics?include_archived=true");
+  const epics = await fetchAll(["projects", currentProject.id, "epics"], { include_archived: true });
   epicTitles = new Map(epics.map((e) => [e.id, e.title + (e.archived_at ? " (archived)" : "")]));
   const filter = $("requirements-epic"), choose = $("requirement-form").elements.epic_id;
   const kept = filter.value;
@@ -308,7 +363,7 @@ $("epic-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   try {
     showError(null);
-    await api("/api/projects/" + currentProject.id + "/epics", { method: "POST", body: JSON.stringify(formBody(event.target)) });
+    await api(["projects", currentProject.id, "epics"], { method: "POST", body: formBody(event.target) });
     event.target.reset();
     await refreshEpicOptions();
     await loadEpics(true);
@@ -322,14 +377,17 @@ $("epics-archived").addEventListener("change", () => loadEpics(true).catch(showE
 
 const loadRequirements = pagedList({
   listId: "requirements-list", moreId: "requirements-more", empty: "No requirements.",
-  url: () => "/api/projects/" + currentProject.id + "/requirements",
-  params: () => ($("requirements-epic").value ? { epic_id: $("requirements-epic").value } : {}),
+  segments: () => ["projects", currentProject.id, "requirements"],
+  params: () => ({ epic_id: $("requirements-epic").value }),
   render: (requirement) => {
     const li = el("li");
     const row = el("div", null, "row");
     row.append(el("span", "#" + requirement.id, "muted small"));
     row.append(el("strong", requirement.title, "grow"));
-    row.append(el("span", requirement.epic_id ? epicTitles.get(requirement.epic_id) || "epic #" + requirement.epic_id : "no epic", "badge"));
+    const epicLabel = requirement.epic_id
+      ? epicTitles.get(requirement.epic_id) || "epic #" + requirement.epic_id
+      : "no epic";
+    row.append(el("span", epicLabel, "badge"));
     li.append(row);
     if (requirement.description) li.append(el("p", requirement.description, "pre small"));
     if (requirement.acceptance_criteria) {
@@ -346,7 +404,7 @@ $("requirement-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   try {
     showError(null);
-    await api("/api/projects/" + currentProject.id + "/requirements", { method: "POST", body: JSON.stringify(formBody(event.target)) });
+    await api(["projects", currentProject.id, "requirements"], { method: "POST", body: formBody(event.target) });
     event.target.reset();
     await loadRequirements(true);
   } catch (error) { showError(error); }

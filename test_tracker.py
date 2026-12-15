@@ -339,3 +339,176 @@ def test_long_text_limits():
     with pytest.raises(ValidationError):
         RequirementCreate(title="R", acceptance_criteria="x" * 10_001)
     assert RequirementCreate(title="R", acceptance_criteria="x" * 10_000).acceptance_criteria
+
+
+# --- The page's own requests (runs the page script in Node) --------------------
+#
+# Bug 15 Dec 2026: the page built "/epics?include_archived=true" + "?" + query, so the
+# epic list asked for "?include_archived=true?limit=200" and got 422. These tests run
+# the real page script with a stub DOM and a recording fetch, then check the URLs it
+# asked for: well-formed, and (with Postgres) answered 200 by the real API.
+
+import json  # noqa: E402
+import shutil  # noqa: E402
+import subprocess  # noqa: E402
+from urllib.parse import parse_qsl, urlsplit  # noqa: E402
+
+TRACKER_PAGE = Path("app") / "static" / "tracker.html"
+needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
+
+PAGE_HARNESS = r"""
+const vm = require("vm"), fs = require("fs");
+const [pagePath, scenarioJson] = process.argv.slice(2);
+const scenario = JSON.parse(scenarioJson);
+
+function makeNode(tag) {
+  return {
+    tag, listeners: {}, children: [], attrs: {}, dataset: {}, elements: [],
+    hidden: false, checked: false, disabled: false, value: "", textContent: "", className: "",
+    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+    append(...nodes) { this.children.push(...nodes); },
+    replaceChildren(...nodes) { this.children = nodes; },
+    setAttribute(key, value) { this.attrs[key] = value; },
+    reset() {},
+  };
+}
+const nodes = {};
+const byId = (id) => (nodes[id] ||= makeNode("#" + id));
+for (const formId of ["epic-form", "requirement-form", "project-form"]) {
+  const form = byId(formId);
+  form.elements = [makeNode("input"), makeNode("select")];
+  form.elements.epic_id = form.elements[1];
+}
+const document = {
+  getElementById: byId,
+  createElement: makeNode,
+  querySelectorAll: () => [],
+};
+const window = { location: { origin: "http://page.test" }, addEventListener() {} };
+class Option { constructor(text, value) { this.text = text; this.value = value; } }
+
+const requested = [];
+async function fetch(url, init) {
+  const method = (init && init.method) || "GET";
+  requested.push({ method, url });
+  const path = new URL(url, window.location.origin).pathname;
+  if (scenario.fail && path.includes(scenario.fail)) {
+    return { ok: false, status: 422, json: async () => ({ detail: [{ loc: ["query", "limit"], msg: "bad" }] }) };
+  }
+  const item = { id: scenario.epic_id, name: "P", title: "E", priority: "high", archived_at: null, epic_id: null };
+  let body = { items: [item], next_after: null };
+  if (/^\/api\/projects\/\d+$/.test(path)) body = { id: scenario.project_id, name: "P", archived_at: null };
+  return { ok: true, status: 200, json: async () => body };
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+const fire = async (id, type) => { for (const fn of byId(id).listeners[type] || []) fn(); await settle(); };
+
+(async () => {
+  const html = fs.readFileSync(pagePath, "utf8");
+  const script = html.slice(html.indexOf("<script>") + 8, html.indexOf("</script>"));
+  const context = vm.createContext({ document, window, fetch, Option, URL, URLSearchParams, setTimeout, console });
+  vm.runInContext(script, context);
+  await settle();
+  // What a user does: open a project, then use each filter.
+  await context.selectProject(scenario.project_id).catch(() => {});
+  await settle();
+  byId("epics-priority").value = "high"; await fire("epics-priority", "change");
+  byId("epics-archived").checked = true; await fire("epics-archived", "change");
+  byId("requirements-epic").value = String(scenario.epic_id); await fire("requirements-epic", "change");
+  byId("projects-archived").checked = true; await fire("projects-archived", "change");
+  process.stdout.write(JSON.stringify({
+    requested,
+    error: { hidden: byId("error").hidden, text: byId("error-text").textContent },
+  }));
+})().catch((error) => { console.error(error); process.exit(1); });
+"""
+
+
+def run_page(tmp_path, **scenario):
+    harness = tmp_path / "harness.js"
+    harness.write_text(PAGE_HARNESS, encoding="utf-8")
+    scenario = {"project_id": 1, "epic_id": 1, **scenario}
+    result = subprocess.run(
+        ["node", str(harness), str(TRACKER_PAGE.resolve()), json.dumps(scenario)],
+        capture_output=True, text=True, timeout=30, check=True,
+    )
+    return json.loads(result.stdout)
+
+
+ALLOWED_QUERY = {
+    re.compile(r"^/api/projects$"): {"include_archived", "limit", "after"},
+    re.compile(r"^/api/projects/\d+/epics$"): {"include_archived", "priority", "limit", "after"},
+    re.compile(r"^/api/projects/\d+/requirements$"): {"epic_id", "limit", "after"},
+    re.compile(r"^/api/projects/\d+$"): set(),
+}
+
+
+@needs_node
+def test_every_page_request_url_is_well_formed(tmp_path):
+    page = run_page(tmp_path, project_id=7, epic_id=3)
+    urls = [r["url"] for r in page["requested"]]
+    assert any("/epics" in u and "include_archived=true" in u and "limit=200" in u for u in urls)
+    assert any("/requirements" in u and "epic_id=3" in u for u in urls)
+    for url in urls:
+        assert url.count("?") <= 1, url
+        parts = urlsplit(url)
+        allowed = next(keys for pattern, keys in ALLOWED_QUERY.items() if pattern.match(parts.path))
+        params = parse_qsl(parts.query, keep_blank_values=True)
+        assert {key for key, _ in params} <= allowed, url
+        assert all(value != "" for _, value in params), url  # empty filters are left out
+    assert page["error"]["hidden"] is True, page["error"]
+
+
+@needs_node
+def test_page_shows_api_errors(tmp_path):
+    page = run_page(tmp_path, fail="/epics")
+    assert page["error"]["hidden"] is False
+    assert "422" in page["error"]["text"]
+    assert "/epics" in page["error"]["text"]
+
+
+@needs_node
+@needs_postgres
+def test_the_real_api_accepts_every_url_the_page_requests(api, tmp_path):
+    project = make_project(api)
+    epic = make_epic(api, project["id"], priority="high")
+    make_requirement(api, project["id"], epic_id=epic["id"])
+    page = run_page(tmp_path, project_id=project["id"], epic_id=epic["id"])
+    assert len(page["requested"]) >= 8
+    for request in page["requested"]:
+        assert request["method"] == "GET"
+        response = api.get(request["url"])
+        assert response.status_code == 200, (request["url"], response.text)
+
+
+def _js_code_and_strings(script):
+    """Split page JavaScript into code (comments removed) and its string literals."""
+    code, strings, i = [], [], 0
+    while i < len(script):
+        ch = script[i]
+        if script.startswith("//", i):
+            i = script.index("\n", i)
+        elif ch in "\"'`":
+            end = i + 1
+            while script[end] != ch:
+                end += 2 if script[end] == "\\" else 1
+            strings.append(script[i + 1:end])
+            code.append('""')
+            i = end + 1
+        else:
+            code.append(ch)
+            i += 1
+    return "".join(code), strings
+
+
+def test_page_builds_urls_only_through_apiurl():
+    html = TRACKER_PAGE.read_text(encoding="utf-8")
+    code, strings = _js_code_and_strings(html[html.index("<script>") + 8:html.index("</script>")])
+    # No query string is ever written by hand.
+    assert not [s for s in strings if "?" in s or "&" in s], "query strings must come from apiUrl()"
+    # fetch() is called in one place, the api() helper, which reports every failure.
+    assert code.count("fetch(") == 1
+    # api() and fetchAll() always get path segments (an array), never a ready-made URL.
+    for call in re.finditer(r"\b(api|fetchAll)\(\s*(?!segments\b)(\S)", code):
+        assert call.group(2) == "[", code[call.start():call.start() + 60]

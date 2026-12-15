@@ -10,9 +10,10 @@ Praneeth Nishshanka Pimburawe Gedara (220218303)
 ## What this is
 
 CENG413 term project: a tracker for requirements, sprints and tests, built with
-Python (FastAPI) and deployed on VibeHub. The current release is the first
-skeleton (health probes, landing page, `/api/info`, API docs pages); the
-tracker features are added in later releases.
+Python (FastAPI) and deployed on VibeHub. The current release is the skeleton
+(health probes, landing page, `/api/info`, API docs pages) plus the database
+layer and migrations (phase 1); the tracker features follow in the phases in
+[`docs/DECISIONS.md`](docs/DECISIONS.md).
 
 Feature list: [`docs/FEATURES.md`](docs/FEATURES.md). Notes for AI agents: [`AGENTS.md`](AGENTS.md).
 
@@ -20,7 +21,12 @@ Feature list: [`docs/FEATURES.md`](docs/FEATURES.md). Notes for AI agents: [`AGE
 
 - Live: https://ceng413-220218366-group-25.okan-uni.atptech.services
   (API docs at `/docs` and `/redoc` unless `API_DOCS_ENABLED=false`)
-- Service `group-25-web`, port 8080, one replica, no linked components yet.
+- Service `group-25-web`, port 8080, one replica, linked to the Postgres 16
+  component (VibeHub injects `DATABASE_URL`).
+- On start, each pod applies pending database migrations before it listens;
+  a Postgres advisory lock makes sure only one pod migrates at a time.
+  `/readyz` answers 503 while the database is unreachable (no traffic, no
+  restart); `/healthz` never touches the database.
 - VibeHub builds the `main` branch from GitHub, so push before building.
 - Kubernetes probes `GET /healthz` (liveness) and `GET /readyz` (readiness)
   every 10 s. Those requests are left out of the access log on purpose.
@@ -37,10 +43,23 @@ python main.py            # listens on PORT, default 8080
 Check it: `http://localhost:8080/healthz` and `/readyz` return 200;
 `http://localhost:8080/docs` shows the API docs.
 
+Without `DATABASE_URL` the app starts without a database: migrations are skipped
+(with a warning) and `/readyz` reports `"database": "not configured"`. To apply
+migrations by hand against the database in `DATABASE_URL`: `python -m app.migrate`.
+
 ## Run the tests
 
 ```bash
 pytest
+```
+
+The database integration tests are skipped unless `TEST_DATABASE_URL` points at
+a disposable Postgres (they reset its migration history). With Docker:
+
+```bash
+docker run --rm -d --name tracker-pg -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 postgres:16
+TEST_DATABASE_URL=postgresql://postgres:test@127.0.0.1:55432/postgres pytest
+docker stop tracker-pg    # --rm removes it
 ```
 
 ## Configuration (environment variables only)
@@ -50,7 +69,9 @@ pytest
 | `PORT` | listen port | `8080` |
 | `APP_VERSION` | shown by `/api/info` | `dev` |
 | `API_DOCS_ENABLED` | `false` / `0` / `no` / `off` hides `/docs`, `/redoc` and `/openapi.json` | on |
-| `DATABASE_URL`, `REDIS_URL` | set by VibeHub when a component is linked | unset |
+| `DATABASE_URL`, `REDIS_URL` | set by VibeHub when a component is linked (secret: never logged) | unset |
+| `DB_POOL_MAX` | database connections per pod (keep pods × this under Postgres' limit) | `5` |
+| `TEST_DATABASE_URL` | tests only: disposable Postgres for the integration tests | unset |
 
 No secrets are stored in the repository or the Dockerfile. `.env*` files are git-ignored.
 

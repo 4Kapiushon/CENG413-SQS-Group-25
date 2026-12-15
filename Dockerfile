@@ -26,8 +26,8 @@ USER 65532:65532
 ENV PORT=8080
 EXPOSE 8080
 
-HEALTHCHECK --interval=30s --timeout=3s CMD python -c \
-  "import os, urllib.request; urllib.request.urlopen('http://localhost:%s/healthz' % os.environ.get('PORT', '8080'))"
+# No Docker HEALTHCHECK: on VibeHub, Kubernetes ignores it and probes
+# /healthz (liveness) and /readyz (readiness) itself.
 
 # python is PID 1, so SIGTERM reaches uvicorn and it shuts down gracefully
 CMD ["python", "main.py"]

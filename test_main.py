@@ -2,9 +2,10 @@
 import logging
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from main import app
+from main import api_docs_settings, app
 
 client = TestClient(app)
 
@@ -58,3 +59,20 @@ def test_other_requests_are_still_access_logged(caplog, path):
         _log_access(path)
     assert len(caplog.records) == 1
     assert path in caplog.records[0].getMessage()
+
+
+def test_api_docs_are_on_by_default():
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        assert client.get(path).status_code == 200
+
+
+@pytest.mark.parametrize("value", ["false", "0", "no", "off", " FALSE "])
+def test_api_docs_can_be_turned_off(value):
+    docs_off = TestClient(FastAPI(**api_docs_settings({"API_DOCS_ENABLED": value})))
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        assert docs_off.get(path).status_code == 404
+
+
+@pytest.mark.parametrize("value", ["true", "1", "yes", ""])
+def test_api_docs_stay_on_for_other_values(value):
+    assert api_docs_settings({"API_DOCS_ENABLED": value}) == {}

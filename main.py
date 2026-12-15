@@ -42,7 +42,20 @@ class ProbeAccessLogFilter(logging.Filter):
 # Filters stay on the logger when uvicorn applies its logging config.
 logging.getLogger("uvicorn.access").addFilter(ProbeAccessLogFilter())
 
-app = FastAPI(title="CENG413 SQS Group 25 - Tracker")
+# --- App ---------------------------------------------------------------------
+# The interactive API docs (/docs, /redoc, /openapi.json) are on by default.
+# Set API_DOCS_ENABLED=false (or 0 / no / off) to hide them, e.g. once the
+# tracker endpoints should not be listed publicly.
+
+def api_docs_settings(env=os.environ) -> dict:
+    """FastAPI arguments for the API docs pages, read from API_DOCS_ENABLED."""
+    value = env.get("API_DOCS_ENABLED", "true").strip().lower()
+    if value in {"false", "0", "no", "off"}:
+        return {"docs_url": None, "redoc_url": None, "openapi_url": None}
+    return {}  # FastAPI defaults: /docs, /redoc, /openapi.json
+
+
+app = FastAPI(title="CENG413 SQS Group 25 - Tracker", **api_docs_settings())
 
 
 # --- Health probes -----------------------------------------------------------

@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tracker - CENG413 Group 25</title>
+<style>
+  :root { --line: #d0d7de; --muted: #59636e; --accent: #0b5cad; --warn-bg: #fff8c5; --err: #b42318; }
+  * { box-sizing: border-box; }
+  body { font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: #1f2328; margin: 0; }
+  header { padding: 1rem 1.5rem; border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 1.3rem; }
+  .banner { margin: .5rem 0 0; padding: .4rem .7rem; background: var(--warn-bg); border-radius: 6px; font-size: .9rem; }
+  main { display: grid; grid-template-columns: minmax(240px, 320px) 1fr; gap: 1.5rem; padding: 1.5rem; }
+  @media (max-width: 760px) { main { grid-template-columns: 1fr; } }
+  h2 { font-size: 1.1rem; margin: 0 0 .5rem; }
+  h3 { font-size: 1rem; margin: 1.25rem 0 .5rem; }
+  ul.items { list-style: none; padding: 0; margin: .5rem 0; border-top: 1px solid var(--line); }
+  ul.items li { padding: .5rem .25rem; border-bottom: 1px solid var(--line); }
+  .row { display: flex; gap: .5rem; align-items: baseline; flex-wrap: wrap; }
+  .grow { flex: 1; }
+  .muted { color: var(--muted); }
+  .small { font-size: .85rem; }
+  .badge { font-size: .75rem; padding: .05rem .45rem; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); }
+  .badge.critical { border-color: var(--err); color: var(--err); }
+  .badge.high { border-color: #9a6700; color: #9a6700; }
+  .pre { white-space: pre-wrap; margin: .25rem 0 0; }
+  button.link { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-align: left; }
+  button.link[aria-current="true"] { font-weight: 600; }
+  form { display: grid; gap: .4rem; padding: .75rem; border: 1px solid var(--line); border-radius: 8px; margin-top: .75rem; }
+  form h4 { margin: 0; font-size: .95rem; }
+  label { display: grid; gap: .15rem; font-size: .9rem; }
+  input, textarea, select { font: inherit; padding: .35rem .45rem; border: 1px solid var(--line); border-radius: 6px; }
+  textarea { min-height: 3.5rem; resize: vertical; }
+  .filters { display: flex; gap: .75rem; flex-wrap: wrap; align-items: center; font-size: .9rem; }
+  .filters label { display: flex; gap: .35rem; align-items: center; }
+  #error { color: var(--err); margin: .5rem 1.5rem 0; }
+  details summary { cursor: pointer; color: var(--muted); font-size: .85rem; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Requirements, sprints and tests tracker</h1>
+  <p class="banner">Demo data only: there is no login yet, so anyone with this link can see and change the data.</p>
+</header>
+<p id="error" role="alert" hidden></p>
+
+<main>
+  <section aria-labelledby="projects-heading">
+    <h2 id="projects-heading">Projects</h2>
+    <div class="filters">
+      <label><input type="checkbox" id="projects-archived"> Show archived</label>
+    </div>
+    <ul class="items" id="projects-list"></ul>
+    <button type="button" id="projects-more" hidden>Load more</button>
+
+    <form id="project-form">
+      <h4>New project</h4>
+      <label>Name <input name="name" required maxlength="200"></label>
+      <label>Description <textarea name="description" maxlength="5000"></textarea></label>
+      <button type="submit">Create project</button>
+    </form>
+  </section>
+
+  <section id="project-panel" aria-live="polite">
+    <p class="muted" id="project-empty">Select or create a project.</p>
+    <div id="project-detail" hidden>
+      <div class="row">
+        <h2 class="grow" id="project-name"></h2>
+        <button type="button" id="project-archive"></button>
+      </div>
+      <p class="pre muted" id="project-description"></p>
+
+      <h3>Epics</h3>
+      <div class="filters">
+        <label>Priority
+          <select id="epics-priority">
+            <option value="">All</option>
+            <option>low</option><option>medium</option><option>high</option><option>critical</option>
+          </select>
+        </label>
+        <label><input type="checkbox" id="epics-archived"> Show archived</label>
+      </div>
+      <ul class="items" id="epics-list"></ul>
+      <button type="button" id="epics-more" hidden>Load more</button>
+
+      <form id="epic-form">
+        <h4>New epic</h4>
+        <label>Title <input name="title" required maxlength="200"></label>
+        <label>Priority
+          <select name="priority">
+            <option>low</option><option selected>medium</option><option>high</option><option>critical</option>
+          </select>
+        </label>
+        <label>Description <textarea name="description" maxlength="5000"></textarea></label>
+        <button type="submit">Create epic</button>
+      </form>
+
+      <h3>Requirements</h3>
+      <div class="filters">
+        <label>Epic <select id="requirements-epic"><option value="">All</option></select></label>
+      </div>
+      <ul class="items" id="requirements-list"></ul>
+      <button type="button" id="requirements-more" hidden>Load more</button>
+
+      <form id="requirement-form">
+        <h4>New requirement</h4>
+        <label>Title <input name="title" required maxlength="200"></label>
+        <label>Epic <select name="epic_id"><option value="">No epic</option></select></label>
+        <label>Description <textarea name="description" maxlength="5000"></textarea></label>
+        <label>Acceptance criteria <textarea name="acceptance_criteria" maxlength="10000"></textarea></label>
+        <button type="submit">Create requirement</button>
+      </form>
+    </div>
+  </section>
+</main>
+
+<script>
+"use strict";
+// All user text is inserted with textContent, never innerHTML, so it cannot run as HTML.
+
+const $ = (id) => document.getElementById(id);
+let currentProject = null;
+let epicTitles = new Map();   // epic id -> title, for the current project
+
+function el(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text !== undefined && text !== null) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+function showError(error) {
+  $("error").textContent = error ? error.message : "";
+  $("error").hidden = !error;
+}
+
+async function api(path, options) {
+  const response = await fetch(path, {
+    headers: { "Content-Type": "application/json" },
+    ...options,
+  });
+  const body = await response.json().catch(() => null);
+  if (!response.ok) {
+    let message = "Request failed (" + response.status + ")";
+    if (body && typeof body.detail === "string") message = body.detail;
+    else if (body && Array.isArray(body.detail)) {
+      message = body.detail.map((d) => (d.loc || []).slice(1).join(".") + ": " + d.msg).join("; ");
+    }
+    throw new Error(message);
+  }
+  return body;
+}
+
+function formBody(form) {
+  const body = {};
+  for (const [key, value] of new FormData(form)) {
+    const text = String(value).trim();
+    if (text !== "") body[key] = key === "epic_id" ? Number(text) : text;
+  }
+  return body;
+}
+
+// A paged list: "Load more" follows next_after from the API.
+function pagedList({ listId, moreId, url, params, render, empty }) {
+  const state = { next: null };
+  const list = $(listId), more = $(moreId);
+  async function load(reset) {
+    if (reset) { list.replaceChildren(); state.next = null; }
+    const query = new URLSearchParams(params());
+    query.set("limit", "50");
+    if (state.next !== null) query.set("after", String(state.next));
+    const page = await api(url() + "?" + query);
+    for (const item of page.items) list.append(render(item));
+    if (reset && page.items.length === 0) list.append(el("li", empty, "muted"));
+    state.next = page.next_after;
+    more.hidden = state.next === null;
+  }
+  more.addEventListener("click", () => load(false).catch(showError));
+  return load;
+}
+
+async function fetchAll(url) {
+  const items = [];
+  let after = null;
+  do {
+    const query = new URLSearchParams({ limit: "200" });
+    if (after !== null) query.set("after", String(after));
+    const page = await api(url + "?" + query);
+    items.push(...page.items);
+    after = page.next_after;
+  } while (after !== null);
+  return items;
+}
+
+// --- Projects -----------------------------------------------------------------
+
+const loadProjects = pagedList({
+  listId: "projects-list", moreId: "projects-more", empty: "No projects yet.",
+  url: () => "/api/projects",
+  params: () => ({ include_archived: $("projects-archived").checked }),
+  render: (project) => {
+    const li = el("li");
+    const row = el("div", null, "row");
+    const open = el("button", project.name, "link grow");
+    open.type = "button";
+    open.dataset.projectId = String(project.id);
+    if (currentProject && currentProject.id === project.id) open.setAttribute("aria-current", "true");
+    open.addEventListener("click", () => selectProject(project.id).catch(showError));
+    row.append(open);
+    if (project.archived_at) row.append(el("span", "archived", "badge"));
+    li.append(row);
+    return li;
+  },
+});
+
+async function selectProject(projectId) {
+  showError(null);
+  currentProject = await api("/api/projects/" + projectId);
+  for (const button of document.querySelectorAll("#projects-list button.link")) {
+    button.setAttribute("aria-current", button.dataset.projectId === String(projectId) ? "true" : "false");
+  }
+  $("project-empty").hidden = true;
+  $("project-detail").hidden = false;
+  $("project-name").textContent = currentProject.name;
+  $("project-description").textContent = currentProject.description || "";
+  const archived = Boolean(currentProject.archived_at);
+  $("project-archive").textContent = archived ? "Unarchive project" : "Archive project";
+  for (const form of [$("epic-form"), $("requirement-form")]) {
+    for (const control of form.elements) control.disabled = archived;
+  }
+  await refreshEpicOptions();
+  await Promise.all([loadEpics(true), loadRequirements(true)]);
+}
+
+$("project-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    showError(null);
+    const project = await api("/api/projects", { method: "POST", body: JSON.stringify(formBody(event.target)) });
+    event.target.reset();
+    await loadProjects(true);
+    await selectProject(project.id);
+  } catch (error) { showError(error); }
+});
+
+$("project-archive").addEventListener("click", async () => {
+  try {
+    const action = currentProject.archived_at ? "unarchive" : "archive";
+    await api("/api/projects/" + currentProject.id + "/" + action, { method: "POST" });
+    await loadProjects(true);
+    await selectProject(currentProject.id);
+  } catch (error) { showError(error); }
+});
+
+$("projects-archived").addEventListener("change", () => loadProjects(true).catch(showError));
+
+// --- Epics --------------------------------------------------------------------
+
+const loadEpics = pagedList({
+  listId: "epics-list", moreId: "epics-more", empty: "No epics.",
+  url: () => "/api/projects/" + currentProject.id + "/epics",
+  params: () => {
+    const params = { include_archived: $("epics-archived").checked };
+    if ($("epics-priority").value) params.priority = $("epics-priority").value;
+    return params;
+  },
+  render: (epic) => {
+    const li = el("li");
+    const row = el("div", null, "row");
+    row.append(el("strong", epic.title, "grow"));
+    row.append(el("span", epic.priority, "badge " + epic.priority));
+    if (epic.archived_at) row.append(el("span", "archived", "badge"));
+    const toggle = el("button", epic.archived_at ? "Unarchive" : "Archive");
+    toggle.type = "button";
+    toggle.disabled = Boolean(currentProject.archived_at);
+    toggle.addEventListener("click", async () => {
+      try {
+        await api("/api/epics/" + epic.id + "/" + (epic.archived_at ? "unarchive" : "archive"), { method: "POST" });
+        await refreshEpicOptions();
+        await Promise.all([loadEpics(true), loadRequirements(true)]);
+      } catch (error) { showError(error); }
+    });
+    row.append(toggle);
+    li.append(row);
+    if (epic.description) li.append(el("p", epic.description, "pre muted small"));
+    return li;
+  },
+});
+
+async function refreshEpicOptions() {
+  // Titles for every epic (archived too, so existing requirements still show theirs);
+  // only active epics can be chosen for a new requirement.
+  const epics = await fetchAll("/api/projects/" + currentProject.id + "/epics?include_archived=true");
+  epicTitles = new Map(epics.map((e) => [e.id, e.title + (e.archived_at ? " (archived)" : "")]));
+  const filter = $("requirements-epic"), choose = $("requirement-form").elements.epic_id;
+  const kept = filter.value;
+  filter.replaceChildren(new Option("All", ""));
+  choose.replaceChildren(new Option("No epic", ""));
+  for (const epic of epics) {
+    filter.append(new Option(epicTitles.get(epic.id), String(epic.id)));
+    if (!epic.archived_at) choose.append(new Option(epic.title, String(epic.id)));
+  }
+  filter.value = epicTitles.has(Number(kept)) ? kept : "";
+}
+
+$("epic-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    showError(null);
+    await api("/api/projects/" + currentProject.id + "/epics", { method: "POST", body: JSON.stringify(formBody(event.target)) });
+    event.target.reset();
+    await refreshEpicOptions();
+    await loadEpics(true);
+  } catch (error) { showError(error); }
+});
+
+$("epics-priority").addEventListener("change", () => loadEpics(true).catch(showError));
+$("epics-archived").addEventListener("change", () => loadEpics(true).catch(showError));
+
+// --- Requirements -------------------------------------------------------------
+
+const loadRequirements = pagedList({
+  listId: "requirements-list", moreId: "requirements-more", empty: "No requirements.",
+  url: () => "/api/projects/" + currentProject.id + "/requirements",
+  params: () => ($("requirements-epic").value ? { epic_id: $("requirements-epic").value } : {}),
+  render: (requirement) => {
+    const li = el("li");
+    const row = el("div", null, "row");
+    row.append(el("span", "#" + requirement.id, "muted small"));
+    row.append(el("strong", requirement.title, "grow"));
+    row.append(el("span", requirement.epic_id ? epicTitles.get(requirement.epic_id) || "epic #" + requirement.epic_id : "no epic", "badge"));
+    li.append(row);
+    if (requirement.description) li.append(el("p", requirement.description, "pre small"));
+    if (requirement.acceptance_criteria) {
+      const details = el("details");
+      details.append(el("summary", "Acceptance criteria"));
+      details.append(el("p", requirement.acceptance_criteria, "pre small"));
+      li.append(details);
+    }
+    return li;
+  },
+});
+
+$("requirement-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    showError(null);
+    await api("/api/projects/" + currentProject.id + "/requirements", { method: "POST", body: JSON.stringify(formBody(event.target)) });
+    event.target.reset();
+    await loadRequirements(true);
+  } catch (error) { showError(error); }
+});
+
+$("requirements-epic").addEventListener("change", () => loadRequirements(true).catch(showError));
+
+loadProjects(true).catch(showError);
+</script>
+</body>
+</html>

@@ -2,6 +2,29 @@
 
 Lasting decisions, newest first. Supersede an entry instead of stacking a new one on top.
 
+## ADR-002 Archive instead of delete; phase 2 fields (2026-12-15, accepted)
+
+### Context
+Course slides: projects "create, edit, archive", epics "with priority"; requirements
+"create, edit, filter, see linked tests"; the BA "adds acceptance criteria". There is no
+login until phase 5, so anyone with the URL can change data (ADR-001, accepted risk).
+
+### Decision
+- No hard deletes before login exists. Projects and epics have `archived_at`
+  (archive/unarchive endpoints); archived items are hidden from lists unless
+  `?include_archived=true`. Requirements have no delete. Foreign keys do not cascade.
+- An archived project refuses new epics and requirements (409); a requirement cannot be
+  put under an archived epic (422). Existing items stay readable and editable.
+- Epics have `priority` (low / medium / high / critical, default medium, filterable).
+  Requirements have optional `acceptance_criteria` and no priority.
+- Project names are unique regardless of case (unique index on `lower(name)`).
+- A requirement's epic must be in the same project, enforced by a composite foreign key
+  `(project_id, epic_id) -> epics(project_id, id)`, not only by the API.
+
+### Consequences
+- Removing data needs a database operation by the team until delete endpoints exist (phase 5).
+- Requirement filtering by status arrives with the status roll-up in phase 3.
+
 ## ADR-001 Tracker data layer and build order (2026-12-15, accepted)
 
 ### Context

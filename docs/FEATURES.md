@@ -11,4 +11,9 @@ One line per capability. Status: planned · wip · shipped · deprecated.
 | api-docs | shipped | `/docs`, `/redoc`, `/openapi.json`; off with `API_DOCS_ENABLED=false` | main.py | — | — | main.py `api_docs_settings` |
 | security-headers | shipped | nosniff, no framing, referrer policy on every response | main.py | — | — | main.py `SECURITY_HEADERS` |
 | database | shipped | Shared SQLAlchemy engine from `DATABASE_URL`, pool from `DB_POOL_MAX`, migrate-once at startup under an advisory lock | app/ | postgres | — | app/db.py, app/migrate.py |
-| tracker | planned | Projects, epics, requirements, sprints, test cases, test runs | — | postgres | — | — |
+| projects | shipped | Create, edit, archive/unarchive; names unique regardless of case; `/api/projects` | app/api.py | database | hard-delete | app/models.py `Project` |
+| epics | shipped | Per project; priority low/medium/high/critical (default medium, filterable); archive/unarchive | app/api.py | projects | hard-delete | app/models.py `Epic` |
+| requirements | shipped | Per project, optional epic (same project, not archived), acceptance criteria; filter by epic; no delete | app/api.py | projects, epics | hard-delete | app/models.py `Requirement` |
+| tracker-page | shipped | `/tracker`: static page to create and view projects, epics, requirements (textContent only) | app/static/tracker.html | projects, epics, requirements | — | app/static/tracker.html |
+| tests-and-runs | planned | Test cases, steps, runs, results, status roll-up; requirement status filter (phase 3) | — | requirements | — | — |
+| sprints-board | planned | Sprints and the board by requirement status (phase 4) | — | tests-and-runs | — | — |

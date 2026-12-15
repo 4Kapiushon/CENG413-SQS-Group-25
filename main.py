@@ -15,11 +15,13 @@ import logging
 import os
 from contextlib import asynccontextmanager
 
+from pathlib import Path
+
 from fastapi import FastAPI, Response
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from starlette.datastructures import MutableHeaders
 
-from app import db
+from app import api, db
 
 logger = logging.getLogger("app")
 
@@ -155,9 +157,22 @@ def index() -> str:
         "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
         "<title>Tracker</title></head><body>"
         "<h1>Requirements, sprints and tests tracker</h1>"
-        "<p>CENG413 term project - SQS Group 25. First release is running.</p>"
+        "<p>CENG413 term project - SQS Group 25.</p>"
+        "<p><a href='/tracker'>Open the tracker</a> (projects, epics, requirements)</p>"
         "</body></html>"
     )
+
+
+TRACKER_PAGE = Path(__file__).resolve().parent / "app" / "static" / "tracker.html"
+
+
+@app.get("/tracker", include_in_schema=False)
+def tracker_page() -> FileResponse:
+    """The tracker UI: one static page that calls the /api endpoints."""
+    return FileResponse(TRACKER_PAGE, media_type="text/html")
+
+
+app.include_router(api.router)
 
 
 @app.get("/api/info")

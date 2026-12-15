@@ -2,8 +2,9 @@
 which passes in a connection that already holds the migration advisory lock."""
 from alembic import context
 
-# Phase 2 sets this to the models' MetaData so `alembic revision --autogenerate` works.
-target_metadata = None
+from app.models import Base
+
+target_metadata = Base.metadata
 
 
 def run_migrations_online() -> None:

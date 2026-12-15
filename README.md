@@ -12,7 +12,8 @@ Praneeth Nishshanka Pimburawe Gedara (220218303)
 CENG413 term project: a tracker for requirements, sprints and tests, built with
 Python (FastAPI) and deployed on VibeHub. The current release is the skeleton
 (health probes, landing page, `/api/info`, API docs pages) plus the database
-layer and migrations (phase 1); the tracker features follow in the phases in
+layer and migrations (phase 1), and projects, epics and requirements (phase 2,
+page at `/tracker`); the remaining tracker features follow in the phases in
 [`docs/DECISIONS.md`](docs/DECISIONS.md).
 
 Feature list: [`docs/FEATURES.md`](docs/FEATURES.md). Notes for AI agents: [`AGENTS.md`](AGENTS.md).
@@ -30,6 +31,26 @@ Feature list: [`docs/FEATURES.md`](docs/FEATURES.md). Notes for AI agents: [`AGE
 - VibeHub builds the `main` branch from GitHub, so push before building.
 - Kubernetes probes `GET /healthz` (liveness) and `GET /readyz` (readiness)
   every 10 s. Those requests are left out of the access log on purpose.
+
+## Tracker API (phase 2)
+
+The page at `/tracker` uses these endpoints; `/docs` lists them with their fields.
+Demo data only: there is no login yet.
+
+| Endpoint | Does |
+|---|---|
+| `POST /api/projects`, `GET /api/projects` | create, list |
+| `GET` / `PATCH /api/projects/{id}`, `POST …/archive`, `POST …/unarchive` | read, edit, archive |
+| `POST` / `GET /api/projects/{id}/epics` (`?priority=`) | create, list epics |
+| `GET` / `PATCH /api/epics/{id}`, `POST …/archive`, `POST …/unarchive` | read, edit, archive |
+| `POST` / `GET /api/projects/{id}/requirements` (`?epic_id=`) | create, list requirements |
+| `GET` / `PATCH /api/requirements/{id}` | read, edit (`"epic_id": null` removes it from its epic) |
+
+- Lists: `?limit=` (default 50, max 200) and `?after=<last id>`; responses are
+  `{"items": [...], "next_after": <id or null>}`. Archived items only with `?include_archived=true`.
+- Request bodies reject unknown fields (422). Duplicate project name (any case): 409.
+  Epic from another project or archived: 422. New items in an archived project: 409.
+- Nothing is deleted (ADR-002 in `docs/DECISIONS.md`): there are no `DELETE` endpoints.
 
 ## Run locally
 

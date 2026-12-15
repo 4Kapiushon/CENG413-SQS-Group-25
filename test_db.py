@@ -6,7 +6,6 @@ TEST_DATABASE_URL points at a disposable Postgres, for example:
     docker run --rm -d --name tracker-pg -e POSTGRES_PASSWORD=test -p 55432:5432 postgres:16
     TEST_DATABASE_URL=postgresql://postgres:test@localhost:55432/postgres pytest
 """
-import os
 import threading
 import time
 
@@ -17,6 +16,7 @@ from sqlalchemy import create_engine, text
 
 import main
 from app import db, migrate
+from conftest import TEST_DATABASE_URL, empty_test_database, needs_postgres
 
 client = TestClient(main.app)
 
@@ -112,9 +112,10 @@ def test_shutdown_closes_database_connections(monkeypatch):
 
 # --- Migrations (no database) -------------------------------------------------
 
-def test_migration_history_has_one_head_starting_at_baseline():
+def test_migration_history_is_one_straight_line():
     scripts = ScriptDirectory.from_config(migrate.alembic_config())
-    assert scripts.get_heads() == ["0001"]
+    assert scripts.get_heads() == ["0002"]
+    assert scripts.get_revision("0002").down_revision == "0001"
     assert scripts.get_revision("0001").down_revision is None
 
 
@@ -135,18 +136,14 @@ def test_migrate_on_startup_runs_with_database(monkeypatch):
 
 # --- Integration (real Postgres) ----------------------------------------------
 
-TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
-needs_postgres = pytest.mark.skipif(
-    not TEST_DATABASE_URL, reason="set TEST_DATABASE_URL to a disposable Postgres"
-)
+HEAD = "0002"
 
 
 @pytest.fixture
 def pg():
-    """A plain engine on the test database, reset to an empty migration history."""
+    """A plain engine on an emptied test database (no tables, no migration history)."""
+    empty_test_database()
     engine = create_engine(db.sqlalchemy_url(TEST_DATABASE_URL))
-    with engine.begin() as conn:
-        conn.execute(text("DROP TABLE IF EXISTS alembic_version"))
     yield engine
     engine.dispose()
 
@@ -159,9 +156,9 @@ def current_revision(engine):
 @needs_postgres
 def test_migrations_apply_and_rerun_is_a_no_op(pg):
     migrate.run_migrations(TEST_DATABASE_URL)
-    assert current_revision(pg) == "0001"
+    assert current_revision(pg) == HEAD
     migrate.run_migrations(TEST_DATABASE_URL)
-    assert current_revision(pg) == "0001"
+    assert current_revision(pg) == HEAD
 
 
 @needs_postgres
@@ -187,7 +184,7 @@ def test_second_migrator_waits_for_the_advisory_lock(pg):
     assert finished.wait(15)
     thread.join()
     assert errors == []
-    assert current_revision(pg) == "0001"
+    assert current_revision(pg) == HEAD
 
 
 @needs_postgres
@@ -206,7 +203,7 @@ def test_replicas_starting_together_both_succeed(pg):
     for t in threads:
         t.join(30)
     assert errors == []
-    assert current_revision(pg) == "0001"
+    assert current_revision(pg) == HEAD
 
 
 @needs_postgres

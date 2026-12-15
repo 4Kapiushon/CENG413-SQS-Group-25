@@ -7,15 +7,21 @@ This first version only proves the platform contract works end to end:
   - the process shuts down gracefully on SIGTERM (uvicorn handles the signal;
     we only set how long it may wait for in-flight requests)
 
-The tracker features (projects, epics, requirements, sprints, test cases,
-test runs) are added in later releases.
+Phase 1 adds the database layer (app/db.py) and migrations that run once at
+startup (app/migrate.py). The tracker features (projects, epics, requirements,
+sprints, test cases, test runs) follow in the phases in docs/DECISIONS.md.
 """
 import logging
 import os
+from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 from fastapi.responses import HTMLResponse
 from starlette.datastructures import MutableHeaders
+
+from app import db
+
+logger = logging.getLogger("app")
 
 # --- Logging -----------------------------------------------------------------
 # VibeHub probes /healthz and /readyz every 10 seconds. Logging each probe would
@@ -56,7 +62,18 @@ def api_docs_settings(env=os.environ) -> dict:
     return {}  # FastAPI defaults: /docs, /redoc, /openapi.json
 
 
-app = FastAPI(title="CENG413 SQS Group 25 - Tracker", **api_docs_settings())
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    yield
+    # Shutdown (after uvicorn has drained in-flight requests): close DB connections.
+    db.dispose_engine()
+
+
+app = FastAPI(
+    title="CENG413 SQS Group 25 - Tracker",
+    lifespan=lifespan,
+    **api_docs_settings(),
+)
 
 
 # --- Security headers --------------------------------------------------------
@@ -104,17 +121,30 @@ app.add_middleware(SecurityHeadersMiddleware)
 
 @app.get("/healthz")
 def healthz() -> dict:
-    """Liveness: the process is up and can answer."""
+    """Liveness: the process is up and can answer.
+
+    Never touches the database: a database outage must not make Kubernetes
+    restart healthy pods.
+    """
     return {"status": "ok"}
 
 
 @app.get("/readyz")
-def readyz() -> dict:
+def readyz(response: Response) -> dict:
     """Readiness: the app can serve requests.
 
-    Later, when a database is linked, this should also check the connection.
+    With a database linked, runs SELECT 1 (1 s timeout); on failure answers 503
+    so the pod gets no traffic until the database is back (it is not restarted).
     """
-    return {"status": "ready"}
+    if not db.database_configured():
+        return {"status": "ready", "database": "not configured"}
+    try:
+        db.check_database()
+    except Exception as exc:  # any failure means "not ready"; never leak details
+        logger.warning("Readiness: database check failed (%s)", type(exc).__name__)
+        response.status_code = 503
+        return {"status": "not ready", "database": "unavailable"}
+    return {"status": "ready", "database": "ok"}
 
 
 # --- Pages / API -------------------------------------------------------------
@@ -148,6 +178,14 @@ def info() -> dict:
 
 if __name__ == "__main__":
     import uvicorn
+
+    from app.migrate import migrate_on_startup
+
+    logging.basicConfig(level=logging.INFO, format="%(levelname)-9s %(name)s: %(message)s")
+    # Before the server starts listening: apply pending migrations once (under a
+    # Postgres advisory lock, so replicas starting together do not race). If this
+    # fails, the process exits and Kubernetes restarts the pod.
+    migrate_on_startup()
 
     # The platform does not inject PORT, so 8080 is our fallback.
     port = int(os.environ.get("PORT", "8080"))

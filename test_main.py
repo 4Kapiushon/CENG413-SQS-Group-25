@@ -16,10 +16,11 @@ def test_healthz_returns_200():
     assert response.json() == {"status": "ok"}
 
 
-def test_readyz_returns_200():
+def test_readyz_returns_200_without_a_database(monkeypatch):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
     response = client.get("/readyz")
     assert response.status_code == 200
-    assert response.json() == {"status": "ready"}
+    assert response.json() == {"status": "ready", "database": "not configured"}
 
 
 def test_index_page_is_served():

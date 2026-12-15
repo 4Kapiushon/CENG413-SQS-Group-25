@@ -1,2 +1,5 @@
 fastapi
 uvicorn
+sqlalchemy>=2,<3
+alembic
+psycopg[binary]>=3,<4

@@ -18,7 +18,9 @@ RUN apt-get update \
  && useradd -r -u 65532 -g appgroup appuser
 
 COPY --from=builder /install /usr/local
+# Every Python file or folder the app needs must be copied here (docs/DECISIONS.md).
 COPY --chown=65532:65532 main.py .
+COPY --chown=65532:65532 app/ app/
 
 # Never run as root
 USER 65532:65532

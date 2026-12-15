@@ -1,4 +1,7 @@
 """Unit tests for the first release. Run with:  pytest"""
+import logging
+
+import pytest
 from fastapi.testclient import TestClient
 
 from main import app
@@ -33,3 +36,25 @@ def test_info_reports_linked_components_without_leaking_values(monkeypatch):
     assert response.status_code == 200
     assert response.json()["components"] == {"postgres": True, "redis": False}
     assert "topsecret" not in response.text
+
+
+def _log_access(path: str) -> None:
+    """Writes an access line the same way uvicorn does."""
+    logging.getLogger("uvicorn.access").info(
+        '%s - "%s %s HTTP/%s" %d', "10.0.0.1:1234", "GET", path, "1.1", 200
+    )
+
+
+@pytest.mark.parametrize("path", ["/healthz", "/readyz", "/readyz?full=1"])
+def test_probe_requests_are_not_access_logged(caplog, path):
+    with caplog.at_level(logging.INFO, logger="uvicorn.access"):
+        _log_access(path)
+    assert caplog.records == []
+
+
+@pytest.mark.parametrize("path", ["/", "/api/info", "/healthz-other"])
+def test_other_requests_are_still_access_logged(caplog, path):
+    with caplog.at_level(logging.INFO, logger="uvicorn.access"):
+        _log_access(path)
+    assert len(caplog.records) == 1
+    assert path in caplog.records[0].getMessage()

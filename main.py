@@ -10,10 +10,37 @@ This first version only proves the platform contract works end to end:
 The tracker features (projects, epics, requirements, sprints, test cases,
 test runs) are added in later releases.
 """
+import logging
 import os
 
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
+
+# --- Logging -----------------------------------------------------------------
+# VibeHub probes /healthz and /readyz every 10 seconds. Logging each probe would
+# write ~17,000 access lines a day per replica and bury the real requests, so
+# those two paths are left out of the access log. Failed probes still show up
+# as Kubernetes events on the pod.
+
+PROBE_PATHS = {"/healthz", "/readyz"}
+
+
+class ProbeAccessLogFilter(logging.Filter):
+    """Drops uvicorn access-log lines for the health probe paths."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        # uvicorn logs: '%s - "%s %s HTTP/%s" %d' with
+        # args = (client, method, path_with_query, http_version, status)
+        args = record.args
+        if isinstance(args, tuple) and len(args) >= 3:
+            path = str(args[2]).split("?", 1)[0]
+            if path in PROBE_PATHS:
+                return False
+        return True
+
+
+# Filters stay on the logger when uvicorn applies its logging config.
+logging.getLogger("uvicorn.access").addFilter(ProbeAccessLogFilter())
 
 app = FastAPI(title="CENG413 SQS Group 25 - Tracker")
 

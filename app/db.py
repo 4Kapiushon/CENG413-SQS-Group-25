@@ -66,7 +66,12 @@ def get_engine() -> Engine:
 def check_database() -> None:
     """Readiness check: SELECT 1 with a 1 s statement timeout. Raises on failure."""
     with get_engine().connect() as conn:
-        conn.execute(text(f"SET LOCAL statement_timeout = {READINESS_TIMEOUT_MS}"))
+        # set_config(..., true) is SET LOCAL (this transaction only), with the
+        # value as a bound parameter: no SQL is built from strings.
+        conn.execute(
+            text("SELECT set_config('statement_timeout', :ms, true)"),
+            {"ms": str(READINESS_TIMEOUT_MS)},
+        )
         conn.execute(text("SELECT 1"))
 
 

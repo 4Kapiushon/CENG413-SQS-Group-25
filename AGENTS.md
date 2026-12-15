@@ -7,6 +7,11 @@ Prefer the paths in FEATURES over re-listing the whole repo.
 
 Run `pytest` after every change. The team approves every commit, push, build and deploy.
 
+After each phase or each fix that went through a VibeHub build, append a row to
+`docs/AI-LOG-DRAFT.md` (date, tool, task, what the team changed or decided, one AI
+mistake and how it was caught). It is a draft; the team confirms it before it moves
+to the README's AI use log. Never invent a team decision or a mistake.
+
 ## VibeHub
 This project deploys on VibeHub (https://vibehub-okan-university.atptech.services). For platform topics — build, deploy,
 service settings, login, linked components — agents read the VibeHub guidance packs

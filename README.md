@@ -12,8 +12,9 @@ Praneeth Nishshanka Pimburawe Gedara (220218303)
 CENG413 term project: a tracker for requirements, sprints and tests, built with
 Python (FastAPI) and deployed on VibeHub. The current release is the skeleton
 (health probes, landing page, `/api/info`, API docs pages) plus the database
-layer and migrations (phase 1), and projects, epics and requirements (phase 2,
-page at `/tracker`); the remaining tracker features follow in the phases in
+layer and migrations (phase 1), projects, epics and requirements (phase 2), and
+test cases, runs and the derived status (phase 3), with a page at `/tracker`; sprints
+and the board follow in the phases in
 [`docs/DECISIONS.md`](docs/DECISIONS.md).
 
 Feature list: [`docs/FEATURES.md`](docs/FEATURES.md). Notes for AI agents: [`AGENTS.md`](AGENTS.md).
@@ -32,7 +33,7 @@ Feature list: [`docs/FEATURES.md`](docs/FEATURES.md). Notes for AI agents: [`AGE
 - Kubernetes probes `GET /healthz` (liveness) and `GET /readyz` (readiness)
   every 10 s. Those requests are left out of the access log on purpose.
 
-## Tracker API (phase 2)
+## Tracker API
 
 The page at `/tracker` uses these endpoints; `/docs` lists them with their fields.
 Demo data only: there is no login yet.
@@ -45,12 +46,23 @@ Demo data only: there is no login yet.
 | `GET` / `PATCH /api/epics/{id}`, `POST …/archive`, `POST …/unarchive` | read, edit, archive |
 | `POST` / `GET /api/projects/{id}/requirements` (`?epic_id=`) | create, list requirements |
 | `GET` / `PATCH /api/requirements/{id}` | read, edit (`"epic_id": null` removes it from its epic) |
+| `GET /api/projects/{id}/requirements?status=` | `waiting_for_tests`, `failed` or `verified` |
+| `GET /api/requirements/{id}/test-cases` | its linked tests, each with its status |
+| `POST` / `GET /api/projects/{id}/test-cases` (`?status=`, `?requirement_id=`) | create (with steps), list |
+| `GET` / `PATCH /api/test-cases/{id}`, `PUT …/steps`, `POST …/copy`, `…/archive`, `…/unarchive` | read, edit, replace steps, copy, archive |
+| `GET` / `POST /api/test-cases/{id}/requirements`, `POST …/requirements/{rid}/unlink` | linked requirements, link, unlink |
+| `POST` / `GET /api/test-cases/{id}/runs` | start a run (copies the steps), run history newest first |
+| `GET /api/runs/{id}`, `PATCH /api/runs/{id}/steps/{position}` | a run with its results; set a step's result |
 
 - Lists: `?limit=` (default 50, max 200) and `?after=<last id>`; responses are
   `{"items": [...], "next_after": <id or null>}`. Archived items only with `?include_archived=true`.
 - Request bodies reject unknown fields (422). Duplicate project name (any case): 409.
   Epic from another project or archived: 422. New items in an archived project: 409.
 - Nothing is deleted (ADR-002 in `docs/DECISIONS.md`): there are no `DELETE` endpoints.
+  Exceptions (ADR-003): replacing a test case's steps, and unlinking a test case.
+- Status is never stored. Every requirement and test case response carries the status
+  computed from the latest runs, using the slide 6 rules in `app/status.py` (ADR-003).
+  Only the latest run of a test case takes results.
 
 ## Run locally
 

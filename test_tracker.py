@@ -26,7 +26,14 @@ from app.schemas import (
     RequirementCreate,
     RequirementUpdate,
 )
-from conftest import TEST_DATABASE_URL, empty_test_database, needs_postgres
+from conftest import (
+    TEST_DATABASE_URL,
+    empty_test_database,
+    make_epic,
+    make_project,
+    make_requirement,
+    needs_postgres,
+)
 
 client = TestClient(main.app)
 
@@ -138,35 +145,6 @@ def test_landing_page_links_to_the_tracker():
 
 
 # --- Integration (real Postgres) ----------------------------------------------
-
-@pytest.fixture
-def api(monkeypatch):
-    """A client on a freshly migrated test database."""
-    empty_test_database()
-    migrate.run_migrations(TEST_DATABASE_URL)
-    monkeypatch.setenv("DATABASE_URL", TEST_DATABASE_URL)
-    db.dispose_engine()
-    yield client
-    db.dispose_engine()
-
-
-def make_project(api, name="Tracker", **extra):
-    response = api.post("/api/projects", json={"name": name, **extra})
-    assert response.status_code == 201, response.text
-    return response.json()
-
-
-def make_epic(api, project_id, title="Login", **extra):
-    response = api.post(f"/api/projects/{project_id}/epics", json={"title": title, **extra})
-    assert response.status_code == 201, response.text
-    return response.json()
-
-
-def make_requirement(api, project_id, title="User can log in", **extra):
-    response = api.post(f"/api/projects/{project_id}/requirements", json={"title": title, **extra})
-    assert response.status_code == 201, response.text
-    return response.json()
-
 
 @needs_postgres
 def test_models_match_the_migrations():
@@ -374,6 +352,13 @@ function makeNode(tag) {
 }
 const nodes = {};
 const byId = (id) => (nodes[id] ||= makeNode("#" + id));
+// Every message the error banner shows, in order (a later action may clear it).
+const shownErrors = [];
+let errorText = "";
+Object.defineProperty(byId("error-text"), "textContent", {
+  get: () => errorText,
+  set: (value) => { errorText = value; if (value) shownErrors.push(value); },
+});
 for (const formId of ["epic-form", "requirement-form", "project-form"]) {
   const form = byId(formId);
   form.elements = [makeNode("input"), makeNode("select")];
@@ -395,9 +380,24 @@ async function fetch(url, init) {
   if (scenario.fail && path.includes(scenario.fail)) {
     return { ok: false, status: 422, json: async () => ({ detail: [{ loc: ["query", "limit"], msg: "bad" }] }) };
   }
-  const item = { id: scenario.epic_id, name: "P", title: "E", priority: "high", archived_at: null, epic_id: null };
-  let body = { items: [item], next_after: null };
+  // Answers shaped like the API's, with the scenario's ids, so later requests use real ids.
+  const tests = { linked: 1, passed: 0, failed: 1, not_run: 0 };
+  const listItem = (id) => ({
+    id, name: "P", title: "T", priority: "high", archived_at: null, epic_id: null,
+    status: "failed", tests, step_count: 1, created_at: "2026-12-15T00:00:00Z",
+    passed: 0, failed: 1, not_run: 0, tester_name: "QA",
+  });
+  const listIds = [
+    [/\/epics$/, scenario.epic_id], [/\/requirements$/, scenario.requirement_id],
+    [/\/test-cases$/, scenario.test_case_id], [/\/runs$/, scenario.run_id], [/.*/, scenario.project_id],
+  ];
+  const step = { position: 1, action: "a", expected_result: "b" };
+  let body = { items: [listItem(listIds.find(([re]) => re.test(path))[1])], next_after: null };
   if (/^\/api\/projects\/\d+$/.test(path)) body = { id: scenario.project_id, name: "P", archived_at: null };
+  if (/^\/api\/test-cases\/\d+$/.test(path)) body = { ...listItem(scenario.test_case_id), steps: [step] };
+  if (/^\/api\/runs\/\d+$/.test(path)) {
+    body = { ...listItem(scenario.run_id), is_latest: true, results: [{ ...step, result: "failed", actual_result: null }] };
+  }
   return { ok: true, status: 200, json: async () => body };
 }
 
@@ -417,9 +417,18 @@ const fire = async (id, type) => { for (const fn of byId(id).listeners[type] || 
   byId("epics-archived").checked = true; await fire("epics-archived", "change");
   byId("requirements-epic").value = String(scenario.epic_id); await fire("requirements-epic", "change");
   byId("projects-archived").checked = true; await fire("projects-archived", "change");
+  byId("requirements-status").value = "failed"; await fire("requirements-status", "change");
+  byId("testcases-status").value = "failed"; await fire("testcases-status", "change");
+  byId("testcases-archived").checked = true; await fire("testcases-archived", "change");
+  // A requirement's "linked tests", then a test case with its links, runs and one run.
+  await context.showLinkedTests(scenario.requirement_id, makeNode("ul")).catch(() => {});
+  await context.selectTestCase(scenario.test_case_id).catch(() => {});
+  await context.openRun(scenario.run_id).catch(() => {});
+  await settle();
   process.stdout.write(JSON.stringify({
     requested,
     error: { hidden: byId("error").hidden, text: byId("error-text").textContent },
+    shownErrors,
   }));
 })().catch((error) => { console.error(error); process.exit(1); });
 """
@@ -428,7 +437,8 @@ const fire = async (id, type) => { for (const fn of byId(id).listeners[type] || 
 def run_page(tmp_path, **scenario):
     harness = tmp_path / "harness.js"
     harness.write_text(PAGE_HARNESS, encoding="utf-8")
-    scenario = {"project_id": 1, "epic_id": 1, **scenario}
+    scenario = {"project_id": 1, "epic_id": 1, "requirement_id": 1, "test_case_id": 1, "run_id": 1,
+                **scenario}
     result = subprocess.run(
         ["node", str(harness), str(TRACKER_PAGE.resolve()), json.dumps(scenario)],
         capture_output=True, text=True, timeout=30, check=True,
@@ -439,17 +449,28 @@ def run_page(tmp_path, **scenario):
 ALLOWED_QUERY = {
     re.compile(r"^/api/projects$"): {"include_archived", "limit", "after"},
     re.compile(r"^/api/projects/\d+/epics$"): {"include_archived", "priority", "limit", "after"},
-    re.compile(r"^/api/projects/\d+/requirements$"): {"epic_id", "limit", "after"},
+    re.compile(r"^/api/projects/\d+/requirements$"): {"epic_id", "status", "limit", "after"},
+    re.compile(r"^/api/projects/\d+/test-cases$"): {"status", "include_archived", "requirement_id", "limit", "after"},
     re.compile(r"^/api/projects/\d+$"): set(),
+    re.compile(r"^/api/requirements/\d+/test-cases$"): {"limit", "after"},
+    re.compile(r"^/api/test-cases/\d+$"): set(),
+    re.compile(r"^/api/test-cases/\d+/requirements$"): {"limit", "after"},
+    re.compile(r"^/api/test-cases/\d+/runs$"): {"limit", "after"},
+    re.compile(r"^/api/runs/\d+$"): set(),
 }
 
 
 @needs_node
 def test_every_page_request_url_is_well_formed(tmp_path):
-    page = run_page(tmp_path, project_id=7, epic_id=3)
+    page = run_page(tmp_path, project_id=7, epic_id=3, requirement_id=4, test_case_id=5, run_id=6)
     urls = [r["url"] for r in page["requested"]]
     assert any("/epics" in u and "include_archived=true" in u and "limit=200" in u for u in urls)
     assert any("/requirements" in u and "epic_id=3" in u for u in urls)
+    assert any("/requirements" in u and "status=failed" in u for u in urls)
+    assert any("/test-cases" in u and "status=failed" in u and "include_archived=true" in u for u in urls)
+    for path in ["/api/requirements/4/test-cases", "/api/test-cases/5", "/api/test-cases/5/requirements",
+                 "/api/test-cases/5/runs", "/api/runs/6"]:
+        assert any(urlsplit(u).path == path for u in urls), path
     for url in urls:
         assert url.count("?") <= 1, url
         parts = urlsplit(url)
@@ -457,15 +478,22 @@ def test_every_page_request_url_is_well_formed(tmp_path):
         params = parse_qsl(parts.query, keep_blank_values=True)
         assert {key for key, _ in params} <= allowed, url
         assert all(value != "" for _, value in params), url  # empty filters are left out
+    assert page["shownErrors"] == []
     assert page["error"]["hidden"] is True, page["error"]
 
 
 @needs_node
 def test_page_shows_api_errors(tmp_path):
     page = run_page(tmp_path, fail="/epics")
+    assert page["shownErrors"], "a failing request must reach the error banner"
+    assert any("422" in text and "/epics" in text for text in page["shownErrors"])
+
+
+@needs_node
+def test_error_stays_visible_until_the_next_action(tmp_path):
+    page = run_page(tmp_path, fail="/runs")  # the last thing the harness does is open a run
     assert page["error"]["hidden"] is False
-    assert "422" in page["error"]["text"]
-    assert "/epics" in page["error"]["text"]
+    assert "/runs" in page["error"]["text"]
 
 
 @needs_node
@@ -473,9 +501,15 @@ def test_page_shows_api_errors(tmp_path):
 def test_the_real_api_accepts_every_url_the_page_requests(api, tmp_path):
     project = make_project(api)
     epic = make_epic(api, project["id"], priority="high")
-    make_requirement(api, project["id"], epic_id=epic["id"])
-    page = run_page(tmp_path, project_id=project["id"], epic_id=epic["id"])
-    assert len(page["requested"]) >= 8
+    requirement = make_requirement(api, project["id"], epic_id=epic["id"])
+    test_case = api.post(f"/api/projects/{project['id']}/test-cases", json={
+        "title": "Login works", "steps": [{"action": "Log in", "expected_result": "Dashboard"}],
+    }).json()
+    api.post(f"/api/test-cases/{test_case['id']}/requirements", json={"requirement_id": requirement["id"]})
+    run = api.post(f"/api/test-cases/{test_case['id']}/runs", json={}).json()
+    page = run_page(tmp_path, project_id=project["id"], epic_id=epic["id"], requirement_id=requirement["id"],
+                    test_case_id=test_case["id"], run_id=run["id"])
+    assert len(page["requested"]) >= 15
     for request in page["requested"]:
         assert request["method"] == "GET"
         response = api.get(request["url"])

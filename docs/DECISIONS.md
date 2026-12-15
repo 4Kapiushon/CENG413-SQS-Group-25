@@ -2,6 +2,59 @@
 
 Lasting decisions, newest first. Supersede an entry instead of stacking a new one on top.
 
+## Source: course slides (quoted as given by the team)
+
+- Slide 3, QA analyst: "Writes test cases linked to requirements. Adds test steps. Runs
+  tests and sets results, with evidence if needed."
+- Slide 4: "Traceability: epic → requirement → test case → step → result. Live status:
+  when QA sets a result, the requirement and the sprint show it right away."
+- Slide 5: "Test cases: Link to requirements, ordered steps, copy. FR-09 to 13. Sprint:
+  Create, add and remove requirements, states. FR-14 to 17. Execution and live status:
+  Step results, derived status, sprint board, history. FR-18 to 24."
+- Slide 6: "Any step of a test failed → the test failed. All steps passed → the test
+  passed. All tests of a requirement passed → requirement verified. Any test of a
+  requirement failed → requirement failed. Some tests have not run yet → requirement
+  waiting for tests. These rules are your best unit tests."
+
+## ADR-003 Test cases, runs and derived status (phase 3) (2026-12-15, accepted)
+
+### Context
+Slides 3–6 (above): test cases linked to requirements, ordered steps, copy; step
+results, derived status, history; live status. ADR-001 already says statuses are
+computed when read, never stored.
+
+### Decision
+- **Tables (revision 0003):** `test_cases` (archive, `copied_from_id`), `test_steps`
+  (ordered by `position`), `test_case_requirements` (links; composite foreign keys keep
+  both ends in one project), `test_runs` (optional `tester_name`, max 100, and `note`),
+  `test_step_results`. No status column anywhere.
+- **History:** a run copies the step text when it starts, so later step edits never
+  change what an old run shows. Runs and results are never deleted.
+- **Status rules** (slide 6 plus our answers), in `app/status.py`:
+  - Run: any step failed → failed; all steps passed → passed; otherwise → not run
+    (also a run with no steps).
+  - Test case: the status of its latest run; no run yet → not run.
+  - Requirement, from its linked **non-archived** test cases: any failed → failed
+    (failed wins over not run); all passed → verified; otherwise → waiting for tests
+    (also with no linked tests).
+- **Results go on the latest run only.** Older runs are history; to retest, start a new run.
+- **Copy** keeps the description and steps, not the requirement links or runs, so a copy
+  never changes a requirement's status.
+- **Archived test cases** are left out of the roll-up and still listed, marked archived,
+  under the requirement's linked tests. An archived project or test case refuses new runs.
+- **Narrow exceptions to ADR-002 (no hard deletes):** `PUT /api/test-cases/{id}/steps`
+  replaces the step list, so removed steps are deleted (runs keep their copy); a test case
+  can be unlinked from a requirement (`POST …/unlink`). There is still no `DELETE` verb.
+- Evidence attachments stay in phase 5 (they need object storage).
+- **Packaging (supersedes the ADR-001 line):** the Dockerfile copies `main.py` and the whole `app/` folder, so new files under `app/` need no new `COPY` line; anything outside `app/` still does.
+
+### Consequences
+- Each slide 6 rule and each example of the design is a unit test on the Python rules;
+  integration tests check that the SQL the API runs gives the same answers.
+- Status is one query per list page (a LATERAL subquery computes each linked test's
+  status once). Measured locally: 200 requirements with 600 linked tests, 6,000 runs and
+  30,000 step results: 3.5 ms in the database, about 20 ms per request.
+
 ## ADR-002 Archive instead of delete; phase 2 fields (2026-12-15, accepted)
 
 ### Context

@@ -41,6 +41,17 @@
   #error-text { flex: 1; overflow-wrap: anywhere; }
   li.load-error { color: var(--err); }
   details summary { cursor: pointer; color: var(--muted); font-size: .85rem; }
+  .badge.status-failed { border-color: var(--err); color: var(--err); background: #ffebe9; }
+  .badge.status-passed, .badge.status-verified { border-color: #1a7f37; color: #1a7f37; background: #dafbe1; }
+  .badge.status-not_run, .badge.status-waiting_for_tests { border-color: #9a6700; color: #9a6700; }
+  .panel { margin-top: 1rem; padding: .75rem; border: 1px solid var(--line); border-radius: 8px; background: #f6f8fa; }
+  .steps { display: grid; gap: .5rem; margin: 0; padding: 0; list-style: none; }
+  .step { display: grid; grid-template-columns: 2rem 1fr 1fr auto; gap: .4rem; align-items: start; }
+  .step .tools { display: flex; gap: .2rem; }
+  .result { display: grid; grid-template-columns: 2rem 1fr 1fr; gap: .4rem; padding: .5rem 0; border-bottom: 1px solid var(--line); }
+  .result .record { grid-column: 2 / 4; display: flex; gap: .4rem; flex-wrap: wrap; align-items: start; }
+  .result .record textarea { flex: 1; min-height: 2.2rem; }
+  .hint { font-size: .85rem; color: var(--muted); margin: .25rem 0; }
 </style>
 </head>
 <body>
@@ -108,6 +119,14 @@
       <h3>Requirements</h3>
       <div class="filters">
         <label>Epic <select id="requirements-epic"><option value="">All</option></select></label>
+        <label>Status
+          <select id="requirements-status">
+            <option value="">All</option>
+            <option value="waiting_for_tests">Waiting for tests</option>
+            <option value="failed">Failed</option>
+            <option value="verified">Verified</option>
+          </select>
+        </label>
       </div>
       <ul class="items" id="requirements-list"></ul>
       <button type="button" id="requirements-more" hidden>Load more</button>
@@ -120,6 +139,73 @@
         <label>Acceptance criteria <textarea name="acceptance_criteria" maxlength="10000"></textarea></label>
         <button type="submit">Create requirement</button>
       </form>
+
+      <h3>Test cases</h3>
+      <div class="filters">
+        <label>Status
+          <select id="testcases-status">
+            <option value="">All</option>
+            <option value="passed">Passed</option>
+            <option value="failed">Failed</option>
+            <option value="not_run">Not run</option>
+          </select>
+        </label>
+        <label><input type="checkbox" id="testcases-archived"> Show archived</label>
+      </div>
+      <ul class="items" id="testcases-list"></ul>
+      <button type="button" id="testcases-more" hidden>Load more</button>
+
+      <form id="testcase-form">
+        <h4>New test case</h4>
+        <label>Title <input name="title" required maxlength="200"></label>
+        <label>Description <textarea name="description" maxlength="5000"></textarea></label>
+        <p class="hint">Steps, in order: what to do and what should happen.</p>
+        <ol class="steps" id="new-steps"></ol>
+        <button type="button" id="new-steps-add">Add step</button>
+        <button type="submit">Create test case</button>
+      </form>
+
+      <section class="panel" id="testcase-detail" hidden aria-live="polite">
+        <div class="row">
+          <h3 class="grow" id="testcase-title"></h3>
+          <span class="badge" id="testcase-status"></span>
+          <button type="button" id="testcase-copy">Copy</button>
+          <button type="button" id="testcase-archive"></button>
+        </div>
+        <p class="pre muted" id="testcase-description"></p>
+        <p class="hint" id="testcase-copied"></p>
+
+        <h4>Steps</h4>
+        <ol class="steps" id="edit-steps"></ol>
+        <button type="button" id="edit-steps-add">Add step</button>
+        <button type="button" id="edit-steps-save">Save steps</button>
+
+        <h4>Linked requirements</h4>
+        <ul class="items" id="linked-requirements"></ul>
+        <button type="button" id="linked-requirements-more" hidden>Load more</button>
+        <div class="filters">
+          <label>Requirement <select id="link-requirement"></select></label>
+          <button type="button" id="link-requirement-add">Link</button>
+        </div>
+
+        <h4>Runs</h4>
+        <form id="run-form">
+          <label>Tester name <input name="tester_name" maxlength="100"></label>
+          <label>Note (build, environment) <textarea name="note" maxlength="5000"></textarea></label>
+          <button type="submit">Start a run</button>
+        </form>
+        <ul class="items" id="runs-list"></ul>
+        <button type="button" id="runs-more" hidden>Load more</button>
+
+        <div id="run-detail" hidden>
+          <div class="row">
+            <h4 class="grow" id="run-title"></h4>
+            <span class="badge" id="run-status"></span>
+          </div>
+          <p class="hint" id="run-hint"></p>
+          <div id="run-results"></div>
+        </div>
+      </section>
     </div>
   </section>
 </main>
@@ -134,7 +220,23 @@
 
 const $ = (id) => document.getElementById(id);
 let currentProject = null;
+let currentTestCase = null;
 let epicTitles = new Map();   // epic id -> title, for the current project
+
+// Statuses are computed by the server (never stored); the page only shows them.
+const STATUS_LABELS = {
+  passed: "Passed", failed: "Failed", not_run: "Not run",
+  verified: "Verified", waiting_for_tests: "Waiting for tests",
+};
+
+function statusBadge(status) {
+  return el("span", STATUS_LABELS[status] || status, "badge status-" + status);
+}
+
+function setStatusBadge(node, status) {
+  node.textContent = STATUS_LABELS[status] || status;
+  node.className = "badge status-" + status;
+}
 
 function el(tag, text, className) {
   const node = document.createElement(tag);
@@ -280,12 +382,18 @@ async function selectProject(projectId) {
   $("project-description").textContent = currentProject.description || "";
   const archived = Boolean(currentProject.archived_at);
   $("project-archive").textContent = archived ? "Unarchive project" : "Archive project";
-  for (const form of [$("epic-form"), $("requirement-form")]) {
+  for (const form of [$("epic-form"), $("requirement-form"), $("testcase-form")]) {
     for (const control of form.elements) control.disabled = archived;
   }
+  currentTestCase = null;
+  $("testcase-detail").hidden = true;
   // Each section loads on its own: one failing request must not blank the others.
   await refreshEpicOptions().catch(showError);
-  await Promise.all([loadEpics(true).catch(showError), loadRequirements(true).catch(showError)]);
+  await Promise.all([
+    loadEpics(true).catch(showError),
+    loadRequirements(true).catch(showError),
+    loadTestCases(true).catch(showError),
+  ]);
 }
 
 $("project-form").addEventListener("submit", async (event) => {
@@ -378,12 +486,13 @@ $("epics-archived").addEventListener("change", () => loadEpics(true).catch(showE
 const loadRequirements = pagedList({
   listId: "requirements-list", moreId: "requirements-more", empty: "No requirements.",
   segments: () => ["projects", currentProject.id, "requirements"],
-  params: () => ({ epic_id: $("requirements-epic").value }),
+  params: () => ({ epic_id: $("requirements-epic").value, status: $("requirements-status").value }),
   render: (requirement) => {
     const li = el("li");
     const row = el("div", null, "row");
     row.append(el("span", "#" + requirement.id, "muted small"));
     row.append(el("strong", requirement.title, "grow"));
+    row.append(statusBadge(requirement.status));
     const epicLabel = requirement.epic_id
       ? epicTitles.get(requirement.epic_id) || "epic #" + requirement.epic_id
       : "no epic";
@@ -396,9 +505,36 @@ const loadRequirements = pagedList({
       details.append(el("p", requirement.acceptance_criteria, "pre small"));
       li.append(details);
     }
+    const t = requirement.tests;
+    const linked = el("details");
+    linked.append(el("summary",
+      "Linked tests: " + t.linked + " (" + t.passed + " passed, " + t.failed + " failed, " + t.not_run + " not run)"));
+    const list = el("ul", null, "items");
+    linked.append(list);
+    linked.addEventListener("toggle", () => {
+      if (linked.open) showLinkedTests(requirement.id, list).catch(showError);
+    });
+    li.append(linked);
     return li;
   },
 });
+
+// "See linked tests": every linked test case with its status. Archived ones are shown
+// but do not count towards the requirement's status.
+async function showLinkedTests(requirementId, list) {
+  const tests = await fetchAll(["requirements", requirementId, "test-cases"]);
+  list.replaceChildren();
+  if (tests.length === 0) list.append(el("li", "No linked tests.", "muted small"));
+  for (const test of tests) {
+    const li = el("li", null, "row small");
+    const open = el("button", test.title, "link grow");
+    open.type = "button";
+    open.addEventListener("click", () => selectTestCase(test.id).catch(showError));
+    li.append(open, statusBadge(test.status));
+    if (test.archived_at) li.append(el("span", "archived: not counted", "badge"));
+    list.append(li);
+  }
+}
 
 $("requirement-form").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -411,6 +547,275 @@ $("requirement-form").addEventListener("submit", async (event) => {
 });
 
 $("requirements-epic").addEventListener("change", () => loadRequirements(true).catch(showError));
+$("requirements-status").addEventListener("change", () => loadRequirements(true).catch(showError));
+
+// --- Step editor ------------------------------------------------------------------
+// The steps live in an array; the list is redrawn from it after each change.
+
+function stepEditor(listId, addId) {
+  let steps = [];
+  const list = $(listId);
+  function textarea(step, key, label) {
+    const area = el("textarea");
+    area.value = step[key];
+    area.maxLength = 2000;
+    area.setAttribute("aria-label", label);
+    area.placeholder = label;
+    area.addEventListener("input", () => { step[key] = area.value; });
+    return area;
+  }
+  function tool(text, label, action) {
+    const button = el("button", text);
+    button.type = "button";
+    button.setAttribute("aria-label", label);
+    button.addEventListener("click", () => { action(); draw(); });
+    return button;
+  }
+  function draw() {
+    list.replaceChildren();
+    steps.forEach((step, index) => {
+      const li = el("li", null, "step");
+      li.append(el("span", String(index + 1) + ".", "muted"));
+      li.append(textarea(step, "action", "Action"), textarea(step, "expected_result", "Expected result"));
+      const tools = el("span", null, "tools");
+      tools.append(
+        tool("↑", "Move step up", () => { if (index > 0) steps.splice(index - 1, 0, steps.splice(index, 1)[0]); }),
+        tool("↓", "Move step down", () => { if (index < steps.length - 1) steps.splice(index + 1, 0, steps.splice(index, 1)[0]); }),
+        tool("✕", "Remove step", () => { steps.splice(index, 1); }),
+      );
+      li.append(tools);
+      list.append(li);
+    });
+  }
+  $(addId).addEventListener("click", () => { steps.push({ action: "", expected_result: "" }); draw(); });
+  return {
+    set(items) { steps = items.map((s) => ({ action: s.action, expected_result: s.expected_result })); draw(); },
+    get() {
+      return steps
+        .map((s) => ({ action: s.action.trim(), expected_result: s.expected_result.trim() }))
+        .filter((s) => s.action !== "" || s.expected_result !== "");
+    },
+  };
+}
+
+const newSteps = stepEditor("new-steps", "new-steps-add");
+const editSteps = stepEditor("edit-steps", "edit-steps-add");
+
+// --- Test cases -------------------------------------------------------------------
+
+const loadTestCases = pagedList({
+  listId: "testcases-list", moreId: "testcases-more", empty: "No test cases.",
+  segments: () => ["projects", currentProject.id, "test-cases"],
+  params: () => ({
+    status: $("testcases-status").value,
+    include_archived: $("testcases-archived").checked,
+  }),
+  render: (test) => {
+    const li = el("li");
+    const row = el("div", null, "row");
+    const open = el("button", test.title, "link grow");
+    open.type = "button";
+    open.addEventListener("click", () => selectTestCase(test.id).catch(showError));
+    row.append(open, statusBadge(test.status), el("span", test.step_count + " steps", "muted small"));
+    if (test.archived_at) row.append(el("span", "archived", "badge"));
+    li.append(row);
+    return li;
+  },
+});
+
+$("testcases-status").addEventListener("change", () => loadTestCases(true).catch(showError));
+$("testcases-archived").addEventListener("change", () => loadTestCases(true).catch(showError));
+
+$("testcase-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    showError(null);
+    const body = { ...formBody(event.target), steps: newSteps.get() };
+    const test = await api(["projects", currentProject.id, "test-cases"], { method: "POST", body });
+    event.target.reset();
+    newSteps.set([]);
+    await loadTestCases(true);
+    await selectTestCase(test.id);
+  } catch (error) { showError(error); }
+});
+
+async function selectTestCase(testCaseId) {
+  showError(null);
+  currentTestCase = await api(["test-cases", testCaseId]);
+  const test = currentTestCase;
+  $("testcase-detail").hidden = false;
+  $("testcase-title").textContent = test.title;
+  setStatusBadge($("testcase-status"), test.status);
+  $("testcase-description").textContent = test.description || "";
+  $("testcase-copied").textContent = test.copied_from_id ? "Copied from test case #" + test.copied_from_id : "";
+  $("testcase-archive").textContent = test.archived_at ? "Unarchive" : "Archive";
+  editSteps.set(test.steps);
+  for (const control of $("run-form").elements) control.disabled = Boolean(test.archived_at);
+  $("run-detail").hidden = true;
+  await Promise.all([
+    loadLinkedRequirements(true).catch(showError),
+    refreshRequirementChoices().catch(showError),
+    loadRuns(true).catch(showError),
+  ]);
+}
+
+// After anything that changes a status: the test case, its lists and the requirements.
+async function refreshStatuses() {
+  await Promise.all([
+    loadTestCases(true).catch(showError),
+    loadRequirements(true).catch(showError),
+  ]);
+}
+
+$("edit-steps-save").addEventListener("click", async () => {
+  try {
+    showError(null);
+    await api(["test-cases", currentTestCase.id, "steps"], { method: "PUT", body: { steps: editSteps.get() } });
+    await selectTestCase(currentTestCase.id);
+    await loadTestCases(true);
+  } catch (error) { showError(error); }
+});
+
+$("testcase-copy").addEventListener("click", async () => {
+  try {
+    showError(null);
+    const copy = await api(["test-cases", currentTestCase.id, "copy"], { method: "POST" });
+    await loadTestCases(true);
+    await selectTestCase(copy.id);
+  } catch (error) { showError(error); }
+});
+
+$("testcase-archive").addEventListener("click", async () => {
+  try {
+    const action = currentTestCase.archived_at ? "unarchive" : "archive";
+    await api(["test-cases", currentTestCase.id, action], { method: "POST" });
+    await selectTestCase(currentTestCase.id);
+    await refreshStatuses();
+  } catch (error) { showError(error); }
+});
+
+// --- Links to requirements --------------------------------------------------------
+
+const loadLinkedRequirements = pagedList({
+  listId: "linked-requirements", moreId: "linked-requirements-more", empty: "Not linked to any requirement.",
+  segments: () => ["test-cases", currentTestCase.id, "requirements"],
+  params: () => ({}),
+  render: (requirement) => {
+    const li = el("li", null, "row");
+    li.append(el("span", "#" + requirement.id, "muted small"), el("span", requirement.title, "grow"));
+    li.append(statusBadge(requirement.status));
+    const unlink = el("button", "Unlink");
+    unlink.type = "button";
+    unlink.addEventListener("click", async () => {
+      try {
+        await api(["test-cases", currentTestCase.id, "requirements", requirement.id, "unlink"], { method: "POST" });
+        await loadLinkedRequirements(true);
+        await loadRequirements(true);
+      } catch (error) { showError(error); }
+    });
+    li.append(unlink);
+    return li;
+  },
+});
+
+async function refreshRequirementChoices() {
+  const requirements = await fetchAll(["projects", currentProject.id, "requirements"]);
+  const choose = $("link-requirement");
+  choose.replaceChildren();
+  for (const requirement of requirements) {
+    choose.append(new Option("#" + requirement.id + " " + requirement.title, String(requirement.id)));
+  }
+  $("link-requirement-add").disabled = requirements.length === 0;
+}
+
+$("link-requirement-add").addEventListener("click", async () => {
+  try {
+    showError(null);
+    const requirementId = Number($("link-requirement").value);
+    await api(["test-cases", currentTestCase.id, "requirements"], { method: "POST", body: { requirement_id: requirementId } });
+    await loadLinkedRequirements(true);
+    await loadRequirements(true);
+  } catch (error) { showError(error); }
+});
+
+// --- Runs and step results ----------------------------------------------------------
+
+const loadRuns = pagedList({
+  listId: "runs-list", moreId: "runs-more", empty: "No runs yet.",
+  segments: () => ["test-cases", currentTestCase.id, "runs"],
+  params: () => ({}),
+  render: (run) => {
+    const li = el("li", null, "row");
+    const open = el("button", "Run #" + run.id + " · " + new Date(run.created_at).toLocaleString(), "link grow");
+    open.type = "button";
+    open.addEventListener("click", () => openRun(run.id).catch(showError));
+    li.append(open);
+    if (run.tester_name) li.append(el("span", run.tester_name, "muted small"));
+    li.append(statusBadge(run.status));
+    li.append(el("span", run.passed + "✓ " + run.failed + "✗ " + run.not_run + "·", "muted small"));
+    return li;
+  },
+});
+
+$("run-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    showError(null);
+    const run = await api(["test-cases", currentTestCase.id, "runs"], { method: "POST", body: formBody(event.target) });
+    event.target.reset();
+    await loadRuns(true);
+    await openRun(run.id);
+    await refreshStatuses();
+  } catch (error) { showError(error); }
+});
+
+async function openRun(runId) {
+  const run = await api(["runs", runId]);
+  $("run-detail").hidden = false;
+  $("run-title").textContent = "Run #" + run.id + (run.tester_name ? " by " + run.tester_name : "");
+  setStatusBadge($("run-status"), run.status);
+  $("run-hint").textContent = run.is_latest
+    ? (run.note ? run.note + " · " : "") + "Set each step's result; statuses update at once."
+    : "An older run is history: start a new run to test again.";
+  const results = $("run-results");
+  results.replaceChildren();
+  for (const step of run.results) {
+    const row = el("div", null, "result");
+    row.append(el("strong", step.position + "."), el("span", step.action), el("span", "Expected: " + step.expected_result, "muted"));
+    const record = el("div", null, "record");
+    const choice = el("select");
+    for (const value of ["not_run", "passed", "failed"]) choice.append(new Option(STATUS_LABELS[value], value));
+    choice.value = step.result;
+    choice.setAttribute("aria-label", "Result of step " + step.position);
+    const actual = el("textarea");
+    actual.value = step.actual_result || "";
+    actual.maxLength = 5000;
+    actual.placeholder = "Actual result (what happened)";
+    actual.setAttribute("aria-label", "Actual result of step " + step.position);
+    const save = el("button", "Save");
+    save.type = "button";
+    for (const control of [choice, actual, save]) control.disabled = !run.is_latest;
+    save.addEventListener("click", async () => {
+      try {
+        showError(null);
+        await api(["runs", run.id, "steps", step.position], {
+          method: "PATCH", body: { result: choice.value, actual_result: actual.value },
+        });
+        await openRun(run.id);
+        await selectTestCaseStatus();
+        await Promise.all([loadRuns(true).catch(showError), refreshStatuses()]);
+      } catch (error) { showError(error); }
+    });
+    record.append(choice, actual, save);
+    row.append(record);
+    results.append(row);
+  }
+}
+
+async function selectTestCaseStatus() {
+  currentTestCase = await api(["test-cases", currentTestCase.id]);
+  setStatusBadge($("testcase-status"), currentTestCase.status);
+}
 
 loadProjects(true).catch(showError);
 </script>

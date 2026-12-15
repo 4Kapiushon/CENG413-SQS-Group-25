@@ -9,12 +9,16 @@ from typing import Annotated, Generic, Literal, TypeVar
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
 
-from app.models import TITLE_MAX
+from app.models import TESTER_NAME_MAX, TITLE_MAX
+from app.status import RequirementStatus, TestStatus
 
 DESCRIPTION_MAX = 5_000
 CRITERIA_MAX = 10_000
+STEP_TEXT_MAX = 2_000
+STEPS_MAX = 100
 
 Priority = Literal["low", "medium", "high", "critical"]
+StepResult = Literal["passed", "failed", "not_run"]
 
 
 def _strip(value):
@@ -34,6 +38,10 @@ Description = Annotated[
 Criteria = Annotated[
     Annotated[str, Field(max_length=CRITERIA_MAX)] | None, BeforeValidator(_strip_or_none)
 ]
+TesterName = Annotated[
+    Annotated[str, Field(max_length=TESTER_NAME_MAX)] | None, BeforeValidator(_strip_or_none)
+]
+StepText = Annotated[str, BeforeValidator(_strip), Field(min_length=1, max_length=STEP_TEXT_MAX)]
 
 
 class RequestModel(BaseModel):
@@ -95,6 +103,52 @@ class RequirementUpdate(RequestModel):
     _title_not_null = field_validator("title")(_not_null)
 
 
+# --- Test cases, steps, links, runs ----------------------------------------------
+
+class StepIn(RequestModel):
+    action: StepText
+    expected_result: StepText
+
+
+Steps = Annotated[list[StepIn], Field(max_length=STEPS_MAX)]
+
+
+class TestCaseCreate(RequestModel):
+    __test__ = False
+    title: Title
+    description: Description = None
+    steps: Steps = []
+
+
+class TestCaseUpdate(RequestModel):
+    __test__ = False
+    title: Title | None = None
+    description: Description = None
+
+    _title_not_null = field_validator("title")(_not_null)
+
+
+class StepsReplace(RequestModel):
+    """The whole ordered step list. Steps not in it are removed (ADR-003)."""
+    steps: Steps
+
+
+class RequirementLink(RequestModel):
+    requirement_id: int = Field(gt=0)
+
+
+class RunCreate(RequestModel):
+    tester_name: TesterName = None
+    note: Description = None
+
+
+class StepResultUpdate(RequestModel):
+    result: StepResult | None = None
+    actual_result: Description = None
+
+    _result_not_null = field_validator("result")(_not_null)
+
+
 # --- Responses ----------------------------------------------------------------
 
 class ResponseModel(BaseModel):
@@ -121,6 +175,15 @@ class EpicOut(ResponseModel):
     updated_at: datetime
 
 
+class TestSummary(BaseModel):
+    """Counts over the requirement's linked, non-archived test cases."""
+    __test__ = False
+    linked: int
+    passed: int
+    failed: int
+    not_run: int
+
+
 class RequirementOut(ResponseModel):
     id: int
     project_id: int
@@ -130,6 +193,60 @@ class RequirementOut(ResponseModel):
     acceptance_criteria: str | None
     created_at: datetime
     updated_at: datetime
+    status: RequirementStatus = Field(description="Derived from linked tests; never stored.")
+    tests: TestSummary
+
+
+class StepOut(ResponseModel):
+    position: int
+    action: str
+    expected_result: str
+
+
+class TestCaseOut(ResponseModel):
+    __test__ = False
+    id: int
+    project_id: int
+    title: str
+    description: str | None
+    copied_from_id: int | None
+    archived_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+    status: TestStatus = Field(description="Status of the latest run; never stored.")
+    step_count: int
+    last_run_at: datetime | None
+
+
+class TestCaseDetail(TestCaseOut):
+    __test__ = False
+    steps: list[StepOut]
+
+
+class RunOut(ResponseModel):
+    id: int
+    test_case_id: int
+    tester_name: str | None
+    note: str | None
+    created_at: datetime
+    status: TestStatus = Field(description="Derived from the step results; never stored.")
+    passed: int
+    failed: int
+    not_run: int
+
+
+class StepResultOut(ResponseModel):
+    position: int
+    action: str
+    expected_result: str
+    result: StepResult
+    actual_result: str | None
+    updated_at: datetime
+
+
+class RunDetail(RunOut):
+    is_latest: bool = Field(description="Only the latest run of a test case takes results.")
+    results: list[StepResultOut]
 
 
 T = TypeVar("T")

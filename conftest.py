@@ -2,9 +2,11 @@
 import os
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import MetaData, create_engine
 
-from app import db
+import main
+from app import db, migrate
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 
@@ -22,3 +24,32 @@ def empty_test_database() -> None:
         metadata.drop_all(engine)
     finally:
         engine.dispose()
+
+
+@pytest.fixture
+def api(monkeypatch):
+    """A client on a freshly migrated test database."""
+    empty_test_database()
+    migrate.run_migrations(TEST_DATABASE_URL)
+    monkeypatch.setenv("DATABASE_URL", TEST_DATABASE_URL)
+    db.dispose_engine()
+    yield TestClient(main.app)
+    db.dispose_engine()
+
+
+def make_project(api, name="Tracker", **extra):
+    response = api.post("/api/projects", json={"name": name, **extra})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def make_epic(api, project_id, title="Login", **extra):
+    response = api.post(f"/api/projects/{project_id}/epics", json={"title": title, **extra})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def make_requirement(api, project_id, title="User can log in", **extra):
+    response = api.post(f"/api/projects/{project_id}/requirements", json={"title": title, **extra})
+    assert response.status_code == 201, response.text
+    return response.json()

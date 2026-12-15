@@ -14,6 +14,8 @@ One line per capability. Status: planned · wip · shipped · deprecated.
 | projects | shipped | Create, edit, archive/unarchive; names unique regardless of case; `/api/projects` | app/api.py | database | hard-delete | app/models.py `Project` |
 | epics | shipped | Per project; priority low/medium/high/critical (default medium, filterable); archive/unarchive | app/api.py | projects | hard-delete | app/models.py `Epic` |
 | requirements | shipped | Per project, optional epic (same project, not archived), acceptance criteria; filter by epic; no delete | app/api.py | projects, epics | hard-delete | app/models.py `Requirement` |
-| tracker-page | shipped | `/tracker`: static page to create and view projects, epics, requirements (textContent only) | app/static/tracker.html | projects, epics, requirements | — | app/static/tracker.html |
-| tests-and-runs | planned | Test cases, steps, runs, results, status roll-up; requirement status filter (phase 3) | — | requirements | — | — |
-| sprints-board | planned | Sprints and the board by requirement status (phase 4) | — | tests-and-runs | — | — |
+| tracker-page | shipped | `/tracker`: static page for projects, epics, requirements, test cases, runs and results (textContent only) | app/static/tracker.html | projects, epics, requirements | — | app/static/tracker.html |
+| test-cases | shipped | Test cases with ordered steps, copy, archive, links to requirements in the same project | app/api_testcases.py | requirements | hard-delete | app/models.py `TestCase` |
+| test-runs | shipped | Runs copy the steps; step results on the latest run only; history newest first | app/api_testcases.py | test-cases | delete-runs | app/models.py `TestRun` |
+| derived-status | shipped | Test and requirement status from slide 6, computed when read; requirement `?status=` filter, linked tests | app/status.py | test-runs | stored-status | app/status.py |
+| sprints-board | planned | Sprints and the board by requirement status (phase 4) | — | derived-status | — | — |

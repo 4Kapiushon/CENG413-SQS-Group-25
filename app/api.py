@@ -1,4 +1,5 @@
-"""Tracker API (phase 2): projects, epics, requirements.
+"""Tracker API: projects, epics, requirements (phase 2), requirement status (phase 3).
+Test cases and runs are in app/api_testcases.py.
 
 Rules (docs/DECISIONS.md):
   - Queries are built with SQLAlchemy expressions; values are always bound
@@ -7,16 +8,18 @@ Rules (docs/DECISIONS.md):
     the last id of the previous page), ordered by id.
   - No hard deletes before login exists (ADR-002): projects and epics are
     archived; requirements have no delete.
+  - Statuses are computed when read (app/status.py), one query per page.
 """
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import Select, func, select
+from sqlalchemy import ColumnElement, Select, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import db
-from app.models import Epic, Project, Requirement
+from app.models import Epic, Project, Requirement, TestCase, TestCaseRequirement
+from app.status import RequirementStatus, requirements_with_status
 from app.schemas import (
     EpicCreate,
     EpicOut,
@@ -45,6 +48,8 @@ IncludeArchived = Annotated[bool, Query(description="Also list archived items.")
 CONSTRAINT_ERRORS = {
     "uq_projects_name_lower": (409, "A project with this name already exists."),
     "fk_requirements_epic": (422, "The epic does not exist in this project."),
+    "fk_test_case_requirements_requirement": (422, "The requirement does not exist in this project."),
+    "pk_test_case_requirements": (409, "The test case is already linked to this requirement."),
 }
 
 
@@ -94,6 +99,30 @@ def _page(session: Session, stmt: Select, model, limit: int, after: int | None) 
     has_more = len(rows) > limit
     rows = rows[:limit]
     return {"items": rows, "next_after": rows[-1].id if has_more else None}
+
+
+def _page_rows(
+    session: Session,
+    stmt: Select,
+    id_column: ColumnElement[int],
+    limit: int,
+    after: int | None,
+    convert,
+    newest_first: bool = False,
+) -> dict:
+    """Keyset page over rows that carry computed columns; convert() makes each item a dict."""
+    if after is not None:
+        stmt = stmt.where(id_column < after if newest_first else id_column > after)
+    order = id_column.desc() if newest_first else id_column
+    rows = session.execute(stmt.order_by(order).limit(limit + 1)).all()
+    has_more = len(rows) > limit
+    items = [convert(row) for row in rows[:limit]]
+    return {"items": items, "next_after": items[-1]["id"] if has_more else None}
+
+
+def columns_of(item) -> dict:
+    """The table columns of an ORM object, as a dict."""
+    return {column.key: getattr(item, column.key) for column in item.__table__.columns}
 
 
 def _set_archived(session: Session, item, archived: bool):
@@ -211,6 +240,26 @@ def unarchive_epic(epic_id: int, session: SessionDep):
 
 # --- Requirements -------------------------------------------------------------
 
+def requirement_query(status: str | None = None) -> Select:
+    """Requirements with their derived status and test counts (one query)."""
+    return requirements_with_status(Requirement, status)
+
+
+def requirement_out(row) -> dict:
+    return {
+        **columns_of(row.Requirement),
+        "status": row.status,
+        "tests": {name: row._mapping[name] for name in ("linked", "passed", "failed", "not_run")},
+    }
+
+
+def _requirement_by_id(session: Session, requirement_id: int) -> dict:
+    row = session.execute(requirement_query().where(Requirement.id == requirement_id)).first()
+    if row is None:
+        raise HTTPException(404, "Requirement not found.")
+    return requirement_out(row)
+
+
 @router.post(
     "/projects/{project_id}/requirements", status_code=201, response_model=RequirementOut
 )
@@ -221,7 +270,7 @@ def create_requirement(project_id: int, body: RequirementCreate, session: Sessio
     requirement = Requirement(project_id=project_id, **body.model_dump())
     session.add(requirement)
     _commit(session, requirement)
-    return requirement
+    return _requirement_by_id(session, requirement.id)
 
 
 @router.get("/projects/{project_id}/requirements", response_model=Page[RequirementOut])
@@ -231,17 +280,20 @@ def list_requirements(
     limit: Limit = DEFAULT_LIMIT,
     after: After = None,
     epic_id: Annotated[int | None, Query(gt=0, description="Only this epic's requirements.")] = None,
+    status: Annotated[
+        RequirementStatus | None, Query(description="Only requirements with this derived status.")
+    ] = None,
 ):
     _get_or_404(session, Project, project_id, "Project")
-    stmt = select(Requirement).where(Requirement.project_id == project_id)
+    stmt = requirement_query(status).where(Requirement.project_id == project_id)
     if epic_id is not None:
         stmt = stmt.where(Requirement.epic_id == epic_id)
-    return _page(session, stmt, Requirement, limit, after)
+    return _page_rows(session, stmt, Requirement.id, limit, after, requirement_out)
 
 
 @router.get("/requirements/{requirement_id}", response_model=RequirementOut)
 def get_requirement(requirement_id: int, session: SessionDep):
-    return _get_or_404(session, Requirement, requirement_id, "Requirement")
+    return _requirement_by_id(session, requirement_id)
 
 
 @router.patch("/requirements/{requirement_id}", response_model=RequirementOut)
@@ -253,4 +305,17 @@ def update_requirement(requirement_id: int, body: RequirementUpdate, session: Se
     for field, value in changes.items():
         setattr(requirement, field, value)
     _commit(session, requirement)
-    return requirement
+    return _requirement_by_id(session, requirement.id)
+
+
+@router.get("/test-cases/{test_case_id}/requirements", response_model=Page[RequirementOut])
+def list_linked_requirements(
+    test_case_id: int, session: SessionDep, limit: Limit = DEFAULT_LIMIT, after: After = None
+):
+    """The requirements a test case covers, with their derived status."""
+    _get_or_404(session, TestCase, test_case_id, "Test case")
+    linked = select(TestCaseRequirement.requirement_id).where(
+        TestCaseRequirement.test_case_id == test_case_id
+    )
+    stmt = requirement_query().where(Requirement.id.in_(linked))
+    return _page_rows(session, stmt, Requirement.id, limit, after, requirement_out)

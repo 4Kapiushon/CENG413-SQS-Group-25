@@ -11,8 +11,19 @@ Praneeth Nishshanka Pimburawe Gedara (220218303)
 
 CENG413 term project: a tracker for requirements, sprints and tests, built with
 Python (FastAPI) and deployed on VibeHub. The current release is the first
-skeleton (health probes, landing page, `/api/info`); the tracker features are
-added in later releases.
+skeleton (health probes, landing page, `/api/info`, API docs pages); the
+tracker features are added in later releases.
+
+Feature list: [`docs/FEATURES.md`](docs/FEATURES.md). Notes for AI agents: [`AGENTS.md`](AGENTS.md).
+
+## On VibeHub
+
+- Live: https://ceng413-220218366-group-25.okan-uni.atptech.services
+  (API docs at `/docs` and `/redoc` unless `API_DOCS_ENABLED=false`)
+- Service `group-25-web`, port 8080, one replica, no linked components yet.
+- VibeHub builds the `main` branch from GitHub, so push before building.
+- Kubernetes probes `GET /healthz` (liveness) and `GET /readyz` (readiness)
+  every 10 s. Those requests are left out of the access log on purpose.
 
 ## Run locally
 
@@ -23,7 +34,8 @@ pip install -r requirements-dev.txt
 python main.py            # listens on PORT, default 8080
 ```
 
-Check it: `http://localhost:8080/healthz` and `/readyz` return 200.
+Check it: `http://localhost:8080/healthz` and `/readyz` return 200;
+`http://localhost:8080/docs` shows the API docs.
 
 ## Run the tests
 
@@ -37,6 +49,7 @@ pytest
 |---|---|---|
 | `PORT` | listen port | `8080` |
 | `APP_VERSION` | shown by `/api/info` | `dev` |
+| `API_DOCS_ENABLED` | `false` / `0` / `no` / `off` hides `/docs`, `/redoc` and `/openapi.json` | on |
 | `DATABASE_URL`, `REDIS_URL` | set by VibeHub when a component is linked | unset |
 
 No secrets are stored in the repository or the Dockerfile. `.env*` files are git-ignored.
@@ -49,7 +62,9 @@ docker run --rm -p 8080:8080 tracker
 ```
 
 The image is multi-stage, uses pinned dependencies (`requirements.txt`), runs as
-the non-root user 65532 and has a `HEALTHCHECK` on `/healthz`.
+the non-root user 65532. It has no Docker `HEALTHCHECK`: VibeHub (Kubernetes)
+probes `/healthz` and `/readyz` itself. Every response carries basic security
+headers (`nosniff`, no framing, a strict referrer policy).
 
 ## AI use log
 

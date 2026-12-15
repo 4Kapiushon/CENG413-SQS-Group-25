@@ -4,6 +4,7 @@
 .local.env
 .vibehub/
 *.md
+docs/
 test_*.py
 requirements-dev.txt
 __pycache__/

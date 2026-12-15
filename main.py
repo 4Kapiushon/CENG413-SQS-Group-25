@@ -15,6 +15,7 @@ import os
 
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
+from starlette.datastructures import MutableHeaders
 
 # --- Logging -----------------------------------------------------------------
 # VibeHub probes /healthz and /readyz every 10 seconds. Logging each probe would
@@ -58,10 +59,48 @@ def api_docs_settings(env=os.environ) -> dict:
 app = FastAPI(title="CENG413 SQS Group 25 - Tracker", **api_docs_settings())
 
 
+# --- Security headers --------------------------------------------------------
+# Added to every response. Kept minimal on purpose: no script/style policy, so
+# the /docs pages (which load their assets from a CDN) keep working.
+
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "X-Frame-Options": "DENY",
+    "Content-Security-Policy": "frame-ancestors 'none'",
+}
+
+
+class SecurityHeadersMiddleware:
+    """Plain ASGI middleware: sets SECURITY_HEADERS unless a route already set one."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message):
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                for name, value in SECURITY_HEADERS.items():
+                    if name not in headers:
+                        headers[name] = value
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
+app.add_middleware(SecurityHeadersMiddleware)
+
+
 # --- Health probes -----------------------------------------------------------
-# Registered first, before any other route or middleware, because VibeHub calls
-# them to decide whether the container is alive (liveness) and may receive
-# traffic (readiness).
+# Registered before the other routes, because VibeHub calls them to decide
+# whether the container is alive (liveness) and may receive traffic
+# (readiness). They must never sit behind auth; the security-headers middleware
+# above only adds headers and never blocks a request.
 
 @app.get("/healthz")
 def healthz() -> dict:

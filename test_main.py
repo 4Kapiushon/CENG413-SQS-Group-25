@@ -2,10 +2,10 @@
 import logging
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 from fastapi.testclient import TestClient
 
-from main import api_docs_settings, app
+from main import SECURITY_HEADERS, SecurityHeadersMiddleware, api_docs_settings, app
 
 client = TestClient(app)
 
@@ -76,3 +76,24 @@ def test_api_docs_can_be_turned_off(value):
 @pytest.mark.parametrize("value", ["true", "1", "yes", ""])
 def test_api_docs_stay_on_for_other_values(value):
     assert api_docs_settings({"API_DOCS_ENABLED": value}) == {}
+
+
+@pytest.mark.parametrize("path", ["/", "/api/info", "/healthz", "/readyz", "/docs", "/no-such-page"])
+def test_security_headers_on_every_response(path):
+    response = client.get(path)
+    for name, value in SECURITY_HEADERS.items():
+        assert response.headers[name] == value
+
+
+def test_security_headers_do_not_override_a_route_header():
+    custom = FastAPI()
+    custom.add_middleware(SecurityHeadersMiddleware)
+
+    @custom.get("/framed")
+    def framed(response: Response) -> dict:
+        response.headers["X-Frame-Options"] = "SAMEORIGIN"
+        return {}
+
+    response = TestClient(custom).get("/framed")
+    assert response.headers["X-Frame-Options"] == "SAMEORIGIN"
+    assert response.headers["X-Content-Type-Options"] == "nosniff"

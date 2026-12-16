@@ -66,7 +66,8 @@ Every endpoint below needs a login (see Login and roles); without one it answers
 
 - Lists: `?limit=` (default 50, max 200) and `?after=<last id>`; responses are
   `{"items": [...], "next_after": <id or null>}`. Archived items only with `?include_archived=true`.
-- Request bodies reject unknown fields (422). Duplicate project name (any case): 409.
+- Request bodies reject unknown fields (422) and may be at most 64 KiB (2 MiB when they carry a
+  test case's steps); a larger body gets 413. Duplicate project name (any case): 409.
   Epic from another project or archived: 422. New items in an archived project: 409.
 - Archive instead of delete (ADR-002 in `docs/DECISIONS.md`). Exceptions (ADR-003): replacing
   a test case's steps, and unlinking a test case. The one `DELETE` is a requirement's (ADR-005):
@@ -157,8 +158,8 @@ The tests run in two places; both must be green before a release.
 
 | Where | When | Tests | Time | A failure blocks |
 |---|---|---|---|---|
-| GitHub Actions (`.github/workflows/tests.yml`) | every push and pull request to `main` | all 236: unit, Postgres 16 integration, Node page tests | about 3 min | nothing by itself: we don't start a VibeHub build of a red commit (AGENTS.md) |
-| VibeHub build (`test` stage of the `Dockerfile`) | every build | the 106 that need neither Postgres nor Node (130 skip) | about 15 s | the image: no image is pushed, so nothing can be deployed |
+| GitHub Actions (`.github/workflows/tests.yml`) | every push and pull request to `main` | all 244: unit, Postgres 16 integration, Node page tests | about 3 min | nothing by itself: we don't start a VibeHub build of a red commit (AGENTS.md) |
+| VibeHub build (`test` stage of the `Dockerfile`) | every build | the 114 that need neither Postgres nor Node (130 skip) | about 15 s | the image: no image is pushed, so nothing can be deployed |
 
 In Actions, `REQUIRE_ALL_TESTS=1` turns any skipped test into a failed run, so a
 missing database or Node cannot hide tests behind a green result. The runtime image
@@ -172,7 +173,7 @@ it contains no tests and no pytest. Test tools are pinned in `requirements-dev.t
   `FAILED test_file.py::test_name` with its assertion. A list of skipped tests under
   `REQUIRE_ALL_TESTS` means Postgres or Node was missing, not that a test failed.
 - **VibeHub:** the build's `build` step is *Failed*. Its log ends with pytest's
-  report (`FAILED …`, `1 failed, 105 passed, 130 skipped`), then
+  report (`FAILED …`, `1 failed, 113 passed, 130 skipped`), then
   `RUN python -m pytest … did not complete successfully: exit code: 1`. No image is
   pushed and the live release is unchanged. The scans before the build step still run.
 

@@ -22,6 +22,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from starlette.datastructures import MutableHeaders
 
 from app import api, api_auth, api_sprints, api_testcases, db
+from app.body_limit import BodySizeLimitMiddleware
 
 logger = logging.getLogger("app")
 
@@ -112,6 +113,9 @@ class SecurityHeadersMiddleware:
         await self.app(scope, receive, send_with_headers)
 
 
+# Request bodies over 64 KiB (2 MiB for a test case's steps) get 413 before any route reads
+# them (app/body_limit.py). Added before the security headers, so its 413 gets them too.
+app.add_middleware(BodySizeLimitMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 
 

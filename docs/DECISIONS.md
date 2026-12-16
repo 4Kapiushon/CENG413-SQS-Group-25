@@ -242,3 +242,9 @@ the role × action table.
 ### Testing
 Tests that need the database run against a Postgres container in Docker locally, with the
 same migrations. Tests without the database keep running with plain `pytest`.
+- **Request body limits (2026-12-16):** VibeHub's proxy passed bodies of at least 30 MiB, and
+  the app read any body into memory before checking it, even on the public login. Now every
+  body over 64 KiB gets 413 before a route reads it (`app/body_limit.py`), checked from
+  `Content-Length` and again while reading. Only the two routes that take a test case's
+  steps allow 2 MiB: 100 steps of 2 × 2 000 characters can reach about 1.2 MB of JSON.
+  A test builds the largest valid body of every route from its schema and checks it fits.

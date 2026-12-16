@@ -1,8 +1,9 @@
-"""Tracker tables (phases 2 to 4). Must match the migrations exactly; a test compares them.
+"""Tracker tables (phases 2 to 5a). Must match the migrations exactly; a test compares them.
 
-No hard deletes before login exists (docs/DECISIONS.md, ADR-002): projects, epics
-and test cases are archived (archived_at set), requirements and runs are never
-deleted, so the foreign keys do not cascade. The narrow exceptions (ADR-003): a test
+Archive instead of delete (docs/DECISIONS.md, ADR-002): projects, epics and test cases
+are archived (archived_at set) and runs are never deleted, so the foreign keys do not
+cascade. Requirements are deleted softly (deleted_at, ADR-005): a deleted one disappears
+from the tracker but stays on closed sprints' boards. The narrow exceptions (ADR-003): a test
 case's steps are replaced as a list, and a test case can be unlinked from a requirement;
 a requirement can be removed from an open sprint (ADR-004).
 
@@ -37,6 +38,9 @@ SPRINT_STATES = ("planned", "active", "closed")
 MAX_SPRINT_REQUIREMENTS = 200
 TITLE_MAX = 200
 TESTER_NAME_MAX = 100
+ROLES = ("pm", "ba", "qa")
+USERNAME_MAX = 40
+DISPLAY_NAME_MAX = 100
 
 
 class Base(DeclarativeBase):
@@ -107,6 +111,8 @@ class Requirement(TimestampMixin, Base):
     title: Mapped[str] = mapped_column(String(TITLE_MAX))
     description: Mapped[str | None] = mapped_column(Text)
     acceptance_criteria: Mapped[str | None] = mapped_column(Text)
+    # Soft delete (ADR-005): hidden everywhere except closed sprints' boards.
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class TestCase(TimestampMixin, Base):
@@ -284,3 +290,76 @@ class SprintRequirement(Base):
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     # The requirement's status when the sprint closed: the closed board shows this (ADR-004).
     status_at_close: Mapped[str | None] = mapped_column(String(20))
+
+
+# --- Login and roles (phase 5a, ADR-005) --------------------------------------------
+
+class User(Base):
+    """A person who can log in. user_key is the identity used for authorization: local
+    accounts get "local:<uuid>", so a platform login (SSO) can be added later unchanged."""
+
+    __tablename__ = "users"
+    __table_args__ = (
+        UniqueConstraint("user_key", name="uq_users_user_key"),
+        UniqueConstraint("username", name="uq_users_username"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    user_key: Mapped[str] = mapped_column(String(100))
+    username: Mapped[str] = mapped_column(String(USERNAME_MAX))  # stored lower case
+    display_name: Mapped[str | None] = mapped_column(String(DISPLAY_NAME_MAX))
+    # scrypt hash (app/auth.py); never the password. Null for a future SSO-only user.
+    password_hash: Mapped[str | None] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class UserSession(Base):
+    """A login. The cookie holds a random token; only its SHA-256 is stored here, so a
+    copy of this table cannot be used to log in. Shared by every replica."""
+
+    __tablename__ = "user_sessions"
+    __table_args__ = (
+        Index("ix_user_sessions_user_id", "user_id"),
+        Index("ix_user_sessions_expires_at", "expires_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)  # sha256 hex of the token
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", name="fk_user_sessions_user_id")
+    )
+    csrf_token: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ProjectMember(Base):
+    """One role per user per project: pm, ba or qa (course slide 3)."""
+
+    __tablename__ = "project_members"
+    __table_args__ = (
+        PrimaryKeyConstraint("project_id", "user_id", name="pk_project_members"),
+        CheckConstraint("role IN ('pm', 'ba', 'qa')", name="ck_project_members_role"),
+        Index("ix_project_members_user_id", "user_id"),
+    )
+
+    project_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("projects.id", name="fk_project_members_project_id")
+    )
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", name="fk_project_members_user_id")
+    )
+    role: Mapped[str] = mapped_column(String(2))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class LoginAttempt(Base):
+    """A failed login or registration, for the rate limit (shared by every replica).
+    key is "login:<username>" or "register"; never a password or code."""
+
+    __tablename__ = "login_attempts"
+    __table_args__ = (Index("ix_login_attempts_key_created_at", "key", "created_at"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    key: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

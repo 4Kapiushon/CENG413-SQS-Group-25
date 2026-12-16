@@ -101,19 +101,16 @@ def no_db_client(monkeypatch):
     db.dispose_engine()
 
 
-@pytest.mark.parametrize("query", ["limit=201", "limit=0", "after=-1"])
-def test_list_limits_are_enforced(no_db_client, query):
-    assert no_db_client.get("/api/projects?" + query).status_code == 422
+def test_without_login_the_api_answers_401_before_checking_the_request(no_db_client):
+    """Authentication comes first: no hint about valid input for someone not logged in."""
+    assert no_db_client.get("/api/projects?limit=201").status_code == 401
+    assert no_db_client.post("/api/projects", json={"name": "P", "id": 1}).status_code == 401
 
 
-def test_unknown_field_rejected_over_http(no_db_client):
-    response = no_db_client.post("/api/projects", json={"name": "P", "id": 1})
-    assert response.status_code == 422
-
-
-def test_there_are_no_delete_endpoints():
-    methods = {m for route in main.app.routes for m in getattr(route, "methods", set())}
-    assert "DELETE" not in methods
+def test_the_only_delete_endpoint_is_requirement_delete():
+    """ADR-002 archives instead of deleting; ADR-005 adds requirement delete (slide 7)."""
+    deletes = [path for path, operations in main.app.openapi()["paths"].items() if "delete" in operations]
+    assert deletes == ["/api/requirements/{requirement_id}"]
 
 
 def test_no_sql_is_built_from_strings():
@@ -129,7 +126,7 @@ def test_tracker_page_is_served():
     response = client.get("/tracker")
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
-    assert "Demo data only" in response.text
+    assert 'id="login-form"' in response.text and 'id="register-form"' in response.text
     assert response.headers["X-Frame-Options"] == "DENY"
 
 
@@ -177,109 +174,120 @@ def test_downgrade_to_0001_and_upgrade_again():
 
 
 @needs_postgres
-def test_project_create_read_update(api):
-    project = make_project(api, description="Course project")
+def test_project_create_read_update(team):
+    project = make_project(team, description="Course project")
     assert project["archived_at"] is None
-    assert api.get(f"/api/projects/{project['id']}").json()["name"] == "Tracker"
-    updated = api.patch(f"/api/projects/{project['id']}", json={"description": "Changed"}).json()
+    assert team.pm.get(f"/api/projects/{project['id']}").json()["name"] == "Tracker"
+    updated = team.pm.patch(f"/api/projects/{project['id']}", json={"description": "Changed"}).json()
     assert updated["description"] == "Changed"
     assert updated["name"] == "Tracker"
     assert updated["updated_at"] >= project["updated_at"]
-    assert api.get("/api/projects/999999").status_code == 404
+    assert team.pm.get("/api/projects/999999").status_code == 404
 
 
 @needs_postgres
-def test_project_names_are_unique_regardless_of_case(api):
-    make_project(api, "Tracker")
-    response = api.post("/api/projects", json={"name": "TRACKER"})
+def test_project_names_are_unique_regardless_of_case(team):
+    make_project(team, "Tracker")
+    response = team.pm.post("/api/projects", json={"name": "TRACKER"})
     assert response.status_code == 409
-    other = make_project(api, "Other")
-    assert api.patch(f"/api/projects/{other['id']}", json={"name": "tracker"}).status_code == 409
+    other = make_project(team, "Other")
+    assert team.pm.patch(f"/api/projects/{other['id']}", json={"name": "tracker"}).status_code == 409
 
 
 @needs_postgres
-def test_project_list_pages_with_the_cursor(api):
-    ids = [make_project(api, f"P{i}")["id"] for i in range(5)]
-    first = api.get("/api/projects?limit=2").json()
+@pytest.mark.parametrize("query", ["limit=201", "limit=0", "after=-1"])
+def test_list_limits_are_enforced(team, query):
+    assert team.pm.get("/api/projects?" + query).status_code == 422
+
+
+@needs_postgres
+def test_unknown_field_rejected_over_http(team):
+    assert team.pm.post("/api/projects", json={"name": "P", "id": 1}).status_code == 422
+
+
+@needs_postgres
+def test_project_list_pages_with_the_cursor(team):
+    ids = [make_project(team, f"P{i}")["id"] for i in range(5)]
+    first = team.pm.get("/api/projects?limit=2").json()
     assert [p["id"] for p in first["items"]] == ids[:2]
-    second = api.get(f"/api/projects?limit=2&after={first['next_after']}").json()
-    third = api.get(f"/api/projects?limit=2&after={second['next_after']}").json()
+    second = team.pm.get(f"/api/projects?limit=2&after={first['next_after']}").json()
+    third = team.pm.get(f"/api/projects?limit=2&after={second['next_after']}").json()
     assert [p["id"] for p in second["items"] + third["items"]] == ids[2:]
     assert third["next_after"] is None
 
 
 @needs_postgres
-def test_archived_projects_are_hidden_and_reject_new_items(api):
-    project = make_project(api)
-    archived = api.post(f"/api/projects/{project['id']}/archive").json()
+def test_archived_projects_are_hidden_and_reject_new_items(team):
+    project = make_project(team)
+    archived = team.pm.post(f"/api/projects/{project['id']}/archive").json()
     assert archived["archived_at"] is not None
-    assert api.get("/api/projects").json()["items"] == []
-    assert len(api.get("/api/projects?include_archived=true").json()["items"]) == 1
-    assert api.post(f"/api/projects/{project['id']}/epics", json={"title": "E"}).status_code == 409
-    assert api.post(f"/api/projects/{project['id']}/requirements", json={"title": "R"}).status_code == 409
-    again = api.post(f"/api/projects/{project['id']}/archive").json()
+    assert team.pm.get("/api/projects").json()["items"] == []
+    assert len(team.pm.get("/api/projects?include_archived=true").json()["items"]) == 1
+    assert team.pm.post(f"/api/projects/{project['id']}/epics", json={"title": "E"}).status_code == 409
+    assert team.ba.post(f"/api/projects/{project['id']}/requirements", json={"title": "R"}).status_code == 409
+    again = team.pm.post(f"/api/projects/{project['id']}/archive").json()
     assert again["archived_at"] == archived["archived_at"]  # archiving twice keeps the first time
-    assert api.post(f"/api/projects/{project['id']}/unarchive").json()["archived_at"] is None
-    assert len(api.get("/api/projects").json()["items"]) == 1
+    assert team.pm.post(f"/api/projects/{project['id']}/unarchive").json()["archived_at"] is None
+    assert len(team.pm.get("/api/projects").json()["items"]) == 1
 
 
 @needs_postgres
-def test_epics_priority_filter_and_archive(api):
-    project = make_project(api)
-    low = make_epic(api, project["id"], "Low one", priority="low")
-    medium = make_epic(api, project["id"], "Default one")
+def test_epics_priority_filter_and_archive(team):
+    project = make_project(team)
+    low = make_epic(team, project["id"], "Low one", priority="low")
+    medium = make_epic(team, project["id"], "Default one")
     assert medium["priority"] == "medium"
     url = f"/api/projects/{project['id']}/epics"
-    assert [e["id"] for e in api.get(url + "?priority=low").json()["items"]] == [low["id"]]
-    assert api.get(url + "?priority=urgent").status_code == 422
-    api.post(f"/api/epics/{low['id']}/archive")
-    assert [e["id"] for e in api.get(url).json()["items"]] == [medium["id"]]
-    assert len(api.get(url + "?include_archived=true").json()["items"]) == 2
-    patched = api.patch(f"/api/epics/{medium['id']}", json={"priority": "critical"}).json()
+    assert [e["id"] for e in team.pm.get(url + "?priority=low").json()["items"]] == [low["id"]]
+    assert team.pm.get(url + "?priority=urgent").status_code == 422
+    team.pm.post(f"/api/epics/{low['id']}/archive")
+    assert [e["id"] for e in team.pm.get(url).json()["items"]] == [medium["id"]]
+    assert len(team.pm.get(url + "?include_archived=true").json()["items"]) == 2
+    patched = team.pm.patch(f"/api/epics/{medium['id']}", json={"priority": "critical"}).json()
     assert patched["priority"] == "critical"
-    assert api.get("/api/projects/999999/epics").status_code == 404
+    assert team.pm.get("/api/projects/999999/epics").status_code == 404
 
 
 @needs_postgres
-def test_requirements_with_epics_and_acceptance_criteria(api):
-    project = make_project(api)
-    epic = make_epic(api, project["id"])
+def test_requirements_with_epics_and_acceptance_criteria(team):
+    project = make_project(team)
+    epic = make_epic(team, project["id"])
     with_epic = make_requirement(
-        api, project["id"], epic_id=epic["id"], acceptance_criteria="Given a user\nWhen ...\nThen ..."
+        team, project["id"], epic_id=epic["id"], acceptance_criteria="Given a user\nWhen ...\nThen ..."
     )
-    without = make_requirement(api, project["id"], "Report export")
+    without = make_requirement(team, project["id"], "Report export")
     assert with_epic["acceptance_criteria"].startswith("Given a user")
     url = f"/api/projects/{project['id']}/requirements"
-    assert [r["id"] for r in api.get(f"{url}?epic_id={epic['id']}").json()["items"]] == [with_epic["id"]]
-    assert len(api.get(url).json()["items"]) == 2
+    assert [r["id"] for r in team.pm.get(f"{url}?epic_id={epic['id']}").json()["items"]] == [with_epic["id"]]
+    assert len(team.pm.get(url).json()["items"]) == 2
     # Move into the epic, then take it out again.
-    moved = api.patch(f"/api/requirements/{without['id']}", json={"epic_id": epic["id"]}).json()
+    moved = team.ba.patch(f"/api/requirements/{without['id']}", json={"epic_id": epic["id"]}).json()
     assert moved["epic_id"] == epic["id"]
-    removed = api.patch(f"/api/requirements/{without['id']}", json={"epic_id": None}).json()
+    removed = team.ba.patch(f"/api/requirements/{without['id']}", json={"epic_id": None}).json()
     assert removed["epic_id"] is None
-    assert api.get("/api/requirements/999999").status_code == 404
+    assert team.pm.get("/api/requirements/999999").status_code == 404
 
 
 @needs_postgres
-def test_requirement_epic_must_be_active_and_in_the_same_project(api):
-    project = make_project(api, "A")
-    other = make_project(api, "B")
-    foreign_epic = make_epic(api, other["id"])
-    archived_epic = make_epic(api, project["id"], "Old")
-    api.post(f"/api/epics/{archived_epic['id']}/archive")
+def test_requirement_epic_must_be_active_and_in_the_same_project(team):
+    project = make_project(team, "A")
+    other = make_project(team, "B")
+    foreign_epic = make_epic(team, other["id"])
+    archived_epic = make_epic(team, project["id"], "Old")
+    team.pm.post(f"/api/epics/{archived_epic['id']}/archive")
     url = f"/api/projects/{project['id']}/requirements"
     for epic_id in (foreign_epic["id"], archived_epic["id"], 999999):
-        assert api.post(url, json={"title": "R", "epic_id": epic_id}).status_code == 422
-    requirement = make_requirement(api, project["id"])
-    patch = api.patch(f"/api/requirements/{requirement['id']}", json={"epic_id": foreign_epic["id"]})
+        assert team.ba.post(url, json={"title": "R", "epic_id": epic_id}).status_code == 422
+    requirement = make_requirement(team, project["id"])
+    patch = team.ba.patch(f"/api/requirements/{requirement['id']}", json={"epic_id": foreign_epic["id"]})
     assert patch.status_code == 422
 
 
 @needs_postgres
-def test_database_refuses_a_cross_project_epic_even_without_the_api(api):
-    project = make_project(api, "A")
-    other = make_project(api, "B")
-    foreign_epic = make_epic(api, other["id"])
+def test_database_refuses_a_cross_project_epic_even_without_the_api(team):
+    project = make_project(team, "A")
+    other = make_project(team, "B")
+    foreign_epic = make_epic(team, other["id"])
     engine = create_engine(db.sqlalchemy_url(TEST_DATABASE_URL))
     try:
         with pytest.raises(IntegrityError, match="fk_requirements_epic"):
@@ -294,10 +302,10 @@ def test_database_refuses_a_cross_project_epic_even_without_the_api(api):
 
 
 @needs_postgres
-def test_database_refuses_unknown_priority_and_hard_deletes(api):
-    project = make_project(api)
-    epic = make_epic(api, project["id"])
-    make_requirement(api, project["id"], epic_id=epic["id"])
+def test_database_refuses_unknown_priority_and_hard_deletes(team):
+    project = make_project(team)
+    epic = make_epic(team, project["id"])
+    make_requirement(team, project["id"], epic_id=epic["id"])
     engine = create_engine(db.sqlalchemy_url(TEST_DATABASE_URL))
     try:
         with pytest.raises(IntegrityError, match="ck_epics_priority"):
@@ -376,8 +384,16 @@ class Option { constructor(text, value) { this.text = text; this.value = value; 
 const requested = [];
 async function fetch(url, init) {
   const method = (init && init.method) || "GET";
-  requested.push({ method, url });
+  requested.push({ method, url, headers: (init && init.headers) || {} });
   const path = new URL(url, window.location.origin).pathname;
+  if (path === "/api/auth/me") {
+    if (scenario.logged_out) return { ok: false, status: 401, json: async () => ({ detail: "Log in first." }) };
+    return { ok: true, status: 200,
+             json: async () => ({ id: 1, username: "pat.pm", display_name: "Pat", csrf_token: "csrf-test-token" }) };
+  }
+  if (method !== "GET" && method !== "PATCH" && !/\/(archive|unarchive|copy|runs)$/.test(path)) {
+    return { ok: true, status: 204, json: async () => null };
+  }
   if (scenario.fail && path.includes(scenario.fail)) {
     return { ok: false, status: 422, json: async () => ({ detail: [{ loc: ["query", "limit"], msg: "bad" }] }) };
   }
@@ -388,6 +404,7 @@ async function fetch(url, init) {
     status: "failed", tests, step_count: 1, created_at: "2026-12-15T00:00:00Z",
     passed: 0, failed: 1, not_run: 0, tester_name: "QA",
     sprint: null, state: "active", summary: { total: 1, waiting_for_tests: 0, failed: 1, verified: 0 },
+    my_role: scenario.role, user_id: 2, username: "bea.ba", display_name: "Bea", role: "ba",
   });
   const listIds = [
     [/\/epics$/, scenario.epic_id], [/\/requirements$/, scenario.requirement_id],
@@ -396,7 +413,9 @@ async function fetch(url, init) {
   ];
   const step = { position: 1, action: "a", expected_result: "b" };
   let body = { items: [listItem(listIds.find(([re]) => re.test(path))[1])], next_after: null };
-  if (/^\/api\/projects\/\d+$/.test(path)) body = { id: scenario.project_id, name: "P", archived_at: null };
+  if (/^\/api\/projects\/\d+$/.test(path)) {
+    body = { id: scenario.project_id, name: "P", archived_at: null, my_role: scenario.role };
+  }
   if (/^\/api\/test-cases\/\d+$/.test(path)) body = { ...listItem(scenario.test_case_id), steps: [step] };
   if (/^\/api\/sprints\/\d+\/board$/.test(path)) {
     const card = { ...listItem(scenario.requirement_id), status: "failed", live_status: "failed",
@@ -421,6 +440,11 @@ const fire = async (id, type) => { for (const fn of byId(id).listeners[type] || 
   });
   vm.runInContext(script, context);
   await settle();
+  if (scenario.logged_out) {  // a visitor who is not logged in only sees the login form
+    process.stdout.write(JSON.stringify({ requested, shownErrors,
+      loginShown: byId("auth-panel").hidden === false && byId("app").hidden === true }));
+    return;
+  }
   // What a user does: open a project, then use each filter. Errors go where the page
   // sends them (every caller in the page uses .catch(showError)).
   await context.selectProject(scenario.project_id).catch(context.showError);
@@ -439,10 +463,15 @@ const fire = async (id, type) => { for (const fn of byId(id).listeners[type] || 
   byId("sprints-state").value = "active"; await fire("sprints-state", "change");
   await context.selectSprint(scenario.sprint_id).catch(context.showError);
   await settle();
+  if (scenario.writes) {  // writes a user can make with one click: archive, then log out
+    await fire("project-archive", "click");
+    await fire("logout", "click");
+  }
   process.stdout.write(JSON.stringify({
     requested,
     error: { hidden: byId("error").hidden, text: byId("error-text").textContent },
     shownErrors,
+    loginShown: byId("auth-panel").hidden === false && byId("app").hidden === true,
   }));
 })().catch((error) => { console.error(error); process.exit(1); });
 """
@@ -452,7 +481,7 @@ def run_page(tmp_path, **scenario):
     harness = tmp_path / "harness.js"
     harness.write_text(PAGE_HARNESS, encoding="utf-8")
     scenario = {"project_id": 1, "epic_id": 1, "requirement_id": 1, "test_case_id": 1, "run_id": 1,
-                "sprint_id": 1, **scenario}
+                "sprint_id": 1, "role": "pm", **scenario}
     result = subprocess.run(
         ["node", str(harness), str(TRACKER_PAGE.resolve()), json.dumps(scenario)],
         capture_output=True, text=True, timeout=30, check=True,
@@ -473,6 +502,8 @@ ALLOWED_QUERY = {
     re.compile(r"^/api/test-cases/\d+/requirements$"): {"limit", "after"},
     re.compile(r"^/api/test-cases/\d+/runs$"): {"limit", "after"},
     re.compile(r"^/api/runs/\d+$"): set(),
+    re.compile(r"^/api/auth/me$"): set(),
+    re.compile(r"^/api/projects/\d+/members$"): {"limit", "after"},
 }
 
 
@@ -500,6 +531,25 @@ def test_every_page_request_url_is_well_formed(tmp_path):
 
 
 @needs_node
+def test_every_write_from_the_page_sends_the_csrf_token(tmp_path):
+    page = run_page(tmp_path, writes=True)
+    writes = [r for r in page["requested"] if r["method"] != "GET"]
+    assert {urlsplit(r["url"]).path for r in writes} == {"/api/projects/1/archive", "/api/auth/logout"}
+    for request in writes:
+        assert request["headers"].get("X-CSRF-Token") == "csrf-test-token", request
+    assert page["loginShown"] is True  # after logging out
+    assert page["shownErrors"] == []
+
+
+@needs_node
+def test_page_shows_the_login_form_without_an_error_when_logged_out(tmp_path):
+    page = run_page(tmp_path, logged_out=True)
+    assert page["loginShown"] is True
+    assert [r["url"] for r in page["requested"]] == ["/api/auth/me"]  # nothing else loads
+    assert page["shownErrors"] == []
+
+
+@needs_node
 def test_page_shows_api_errors(tmp_path):
     page = run_page(tmp_path, fail="/epics")
     assert page["shownErrors"], "a failing request must reach the error banner"
@@ -515,23 +565,23 @@ def test_error_stays_visible_until_the_next_action(tmp_path):
 
 @needs_node
 @needs_postgres
-def test_the_real_api_accepts_every_url_the_page_requests(api, tmp_path):
-    project = make_project(api)
-    epic = make_epic(api, project["id"], priority="high")
-    requirement = make_requirement(api, project["id"], epic_id=epic["id"])
-    test_case = api.post(f"/api/projects/{project['id']}/test-cases", json={
+def test_the_real_api_accepts_every_url_the_page_requests(team, tmp_path):
+    project = make_project(team)
+    epic = make_epic(team, project["id"], priority="high")
+    requirement = make_requirement(team, project["id"], epic_id=epic["id"])
+    test_case = team.qa.post(f"/api/projects/{project['id']}/test-cases", json={
         "title": "Login works", "steps": [{"action": "Log in", "expected_result": "Dashboard"}],
     }).json()
-    api.post(f"/api/test-cases/{test_case['id']}/requirements", json={"requirement_id": requirement["id"]})
-    run = api.post(f"/api/test-cases/{test_case['id']}/runs", json={}).json()
-    sprint = api.post(f"/api/projects/{project['id']}/sprints", json={"name": "Sprint 1"}).json()
-    api.post(f"/api/sprints/{sprint['id']}/requirements", json={"requirement_id": requirement["id"]})
+    team.qa.post(f"/api/test-cases/{test_case['id']}/requirements", json={"requirement_id": requirement["id"]})
+    run = team.qa.post(f"/api/test-cases/{test_case['id']}/runs", json={}).json()
+    sprint = team.pm.post(f"/api/projects/{project['id']}/sprints", json={"name": "Sprint 1"}).json()
+    team.pm.post(f"/api/sprints/{sprint['id']}/requirements", json={"requirement_id": requirement["id"]})
     page = run_page(tmp_path, project_id=project["id"], epic_id=epic["id"], requirement_id=requirement["id"],
                     test_case_id=test_case["id"], run_id=run["id"], sprint_id=sprint["id"])
     assert len(page["requested"]) >= 15
     for request in page["requested"]:
         assert request["method"] == "GET"
-        response = api.get(request["url"])
+        response = team.pm.get(request["url"])
         assert response.status_code == 200, (request["url"], response.text)
 
 

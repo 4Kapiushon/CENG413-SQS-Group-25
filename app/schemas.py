@@ -20,6 +20,7 @@ STEPS_MAX = 100
 Priority = Literal["low", "medium", "high", "critical"]
 StepResult = Literal["passed", "failed", "not_run"]
 SprintState = Literal["planned", "active", "closed"]
+Role = Literal["pm", "ba", "qa"]
 
 
 def _strip(value):
@@ -172,6 +173,31 @@ class SprintUpdate(SprintCreate):
     _name_not_null = field_validator("name")(_not_null)
 
 
+# --- Login and members (phase 5a) ------------------------------------------------
+# Passwords and the registration code are plain str with no length constraint here:
+# app/api_auth.py checks them itself, so a validation error never echoes them back.
+
+class RegisterRequest(RequestModel):
+    username: str
+    password: str
+    registration_code: str
+    display_name: str | None = None
+
+
+class LoginRequest(RequestModel):
+    username: str
+    password: str
+
+
+class MemberAdd(RequestModel):
+    username: str
+    role: Role
+
+
+class MemberUpdate(RequestModel):
+    role: Role
+
+
 # --- Responses ----------------------------------------------------------------
 
 class ResponseModel(BaseModel):
@@ -185,6 +211,21 @@ class ProjectOut(ResponseModel):
     archived_at: datetime | None
     created_at: datetime
     updated_at: datetime
+    my_role: Role = Field(description="Your role in this project.")
+
+
+class MeOut(BaseModel):
+    id: int
+    username: str
+    display_name: str | None
+    csrf_token: str = Field(description="Send as the X-CSRF-Token header on every write.")
+
+
+class MemberOut(BaseModel):
+    user_id: int
+    username: str
+    display_name: str | None
+    role: Role
 
 
 class EpicOut(ResponseModel):
@@ -306,6 +347,7 @@ class BoardCard(BaseModel):
     status: RequirementStatus = Field(description="The card's column (as at close for a closed sprint).")
     live_status: RequirementStatus = Field(description="The requirement's status now.")
     tests: TestSummary
+    deleted: bool = Field(description="Deleted since; only closed sprints keep such cards.")
 
 
 class BoardColumns(BaseModel):

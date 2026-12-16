@@ -38,16 +38,19 @@ Feature list: [`docs/FEATURES.md`](docs/FEATURES.md). Notes for AI agents: [`AGE
 ## Tracker API
 
 The page at `/tracker` uses these endpoints; `/docs` lists them with their fields.
-Demo data only: there is no login yet.
+Every endpoint below needs a login (see Login and roles); without one it answers 401.
 
 | Endpoint | Does |
 |---|---|
-| `POST /api/projects`, `GET /api/projects` | create, list |
+| `POST /api/auth/register`, `POST /api/auth/login` | create an account (needs the team registration code), log in |
+| `POST /api/auth/logout`, `GET /api/auth/me` | log out; who is logged in, with the CSRF token |
+| `GET` / `POST /api/projects/{id}/members`, `PATCH …/members/{user_id}`, `POST …/members/{user_id}/remove` | list members; add by username with a role; change a role; remove |
+| `POST /api/projects`, `GET /api/projects` | create (you become its PM), list the projects you are a member of (`my_role`) |
 | `GET` / `PATCH /api/projects/{id}`, `POST …/archive`, `POST …/unarchive` | read, edit, archive |
 | `POST` / `GET /api/projects/{id}/epics` (`?priority=`) | create, list epics |
 | `GET` / `PATCH /api/epics/{id}`, `POST …/archive`, `POST …/unarchive` | read, edit, archive |
 | `POST` / `GET /api/projects/{id}/requirements` (`?epic_id=`) | create, list requirements |
-| `GET` / `PATCH /api/requirements/{id}` | read, edit (`"epic_id": null` removes it from its epic) |
+| `GET` / `PATCH` / `DELETE /api/requirements/{id}` | read, edit (`"epic_id": null` removes it from its epic), delete (BA or PM) |
 | `GET /api/projects/{id}/requirements?status=` | `waiting_for_tests`, `failed` or `verified` |
 | `GET /api/requirements/{id}/test-cases` | its linked tests, each with its status |
 | `POST` / `GET /api/projects/{id}/test-cases` (`?status=`, `?requirement_id=`) | create (with steps), list |
@@ -65,14 +68,53 @@ Demo data only: there is no login yet.
   `{"items": [...], "next_after": <id or null>}`. Archived items only with `?include_archived=true`.
 - Request bodies reject unknown fields (422). Duplicate project name (any case): 409.
   Epic from another project or archived: 422. New items in an archived project: 409.
-- Nothing is deleted (ADR-002 in `docs/DECISIONS.md`): there are no `DELETE` endpoints.
-  Exceptions (ADR-003): replacing a test case's steps, and unlinking a test case.
+- Archive instead of delete (ADR-002 in `docs/DECISIONS.md`). Exceptions (ADR-003): replacing
+  a test case's steps, and unlinking a test case. The one `DELETE` is a requirement's (ADR-005):
+  a soft delete, so it leaves lists, status and links and its open sprint, but stays on
+  closed sprints' boards (marked `deleted`).
 - Status is never stored. Every requirement and test case response carries the status
   computed from the latest runs, using the slide 6 rules in `app/status.py` (ADR-003).
   Only the latest run of a test case takes results.
 - Sprints (ADR-004): one active sprint per project; a requirement is in at most one open
   sprint; a closed sprint cannot change and its board shows each requirement's status
   at close.
+
+## Login and roles
+
+Accounts are kept by the app (no SSO provider is configured on VibeHub; ADR-005).
+
+- **Register** with a username, a password (12 to 128 characters) and the team's
+  registration code. The code is the `REGISTRATION_CODE` secret in VibeHub's environment
+  settings; it is never in the repository. Without it, registration is closed.
+- **Passwords** are stored as scrypt hashes. **Sessions** are kept in Postgres (they work
+  on every replica and survive restarts): they end after 12 hours unused, after 7 days, or at
+  logout. The cookie is `__Host-session` (`HttpOnly`, `Secure`, `SameSite=Lax`).
+- **Every write** needs the session's CSRF token in the `X-CSRF-Token` header (from
+  `/api/auth/me` or the login response); a write from another site is refused (403).
+- **Rate limits:** 5 failed logins per account in 15 minutes, or 10 wrong registration
+  codes, answer 429 for 15 minutes.
+- Passwords, the registration code and session tokens are never logged.
+
+**A role per project** (course slides 3 and 7). Whoever creates a project is its PM; the PM
+adds people who have an account. A project always keeps at least one PM.
+
+| Action | PM | BA | QA |
+|---|:-:|:-:|:-:|
+| Read anything in the project (lists, status, linked tests, history, board, members) | ✓ | ✓ | ✓ |
+| Edit, archive or unarchive the project; add members, change roles, remove members | ✓ | 403 | 403 |
+| Create, edit, archive or unarchive epics | ✓ | 403 | 403 |
+| Create or edit requirements, including acceptance criteria | 403 | ✓ | 403 |
+| **Delete a requirement** | ✓ | ✓ | **403** |
+| Create, edit, copy, archive test cases; edit steps; link or unlink requirements | 403 | 403 | ✓ |
+| Start a run, set step results | 403 | 403 | ✓ |
+| Create, edit, start or close sprints; add or remove sprint requirements | ✓ | 403 | 403 |
+
+Not a member of the project: 404 (its existence is not revealed). Not logged in: 401.
+`/healthz`, `/readyz`, `/`, `/tracker` and `/api/info` need no login.
+
+**Existing data:** projects created before login have no members. Set
+`CLAIM_UNOWNED_PROJECTS_FOR` to a username; when that user next logs in (or registers),
+they become PM of every project without members. Remove the setting afterwards.
 
 ## Run locally
 
@@ -84,7 +126,8 @@ python main.py            # listens on PORT, default 8080
 ```
 
 Check it: `http://localhost:8080/healthz` and `/readyz` return 200;
-`http://localhost:8080/docs` shows the API docs.
+`http://localhost:8080/docs` shows the API docs. To log in on `/tracker`, run with
+`DATABASE_URL` set and a `REGISTRATION_CODE` of your choice, then create an account.
 
 Without `DATABASE_URL` the app starts without a database: migrations are skipped
 (with a warning) and `/readyz` reports `"database": "not configured"`. To apply
@@ -114,8 +157,8 @@ The tests run in two places; both must be green before a release.
 
 | Where | When | Tests | Time | A failure blocks |
 |---|---|---|---|---|
-| GitHub Actions (`.github/workflows/tests.yml`) | every push and pull request to `main` | all 160: unit, Postgres 16 integration, Node page tests | about 2 min | nothing by itself: we don't start a VibeHub build of a red commit (AGENTS.md) |
-| VibeHub build (`test` stage of the `Dockerfile`) | every build | the 99 that need neither Postgres nor Node (61 skip) | about 10 s | the image: no image is pushed, so nothing can be deployed |
+| GitHub Actions (`.github/workflows/tests.yml`) | every push and pull request to `main` | all 236: unit, Postgres 16 integration, Node page tests | about 3 min | nothing by itself: we don't start a VibeHub build of a red commit (AGENTS.md) |
+| VibeHub build (`test` stage of the `Dockerfile`) | every build | the 106 that need neither Postgres nor Node (130 skip) | about 15 s | the image: no image is pushed, so nothing can be deployed |
 
 In Actions, `REQUIRE_ALL_TESTS=1` turns any skipped test into a failed run, so a
 missing database or Node cannot hide tests behind a green result. The runtime image
@@ -129,7 +172,7 @@ it contains no tests and no pytest. Test tools are pinned in `requirements-dev.t
   `FAILED test_file.py::test_name` with its assertion. A list of skipped tests under
   `REQUIRE_ALL_TESTS` means Postgres or Node was missing, not that a test failed.
 - **VibeHub:** the build's `build` step is *Failed*. Its log ends with pytest's
-  report (`FAILED …`, `1 failed, 98 passed, 61 skipped`), then
+  report (`FAILED …`, `1 failed, 105 passed, 130 skipped`), then
   `RUN python -m pytest … did not complete successfully: exit code: 1`. No image is
   pushed and the live release is unchanged. The scans before the build step still run.
 
@@ -144,6 +187,8 @@ Run the same check as VibeHub locally with `docker build .`.
 | `API_DOCS_ENABLED` | `false` / `0` / `no` / `off` hides `/docs`, `/redoc` and `/openapi.json` | on |
 | `DATABASE_URL`, `REDIS_URL` | set by VibeHub when a component is linked (secret: never logged) | unset |
 | `DB_POOL_MAX` | database connections per pod (keep pods × this under Postgres' limit) | `5` |
+| `REGISTRATION_CODE` | team code needed to create an account (secret: set it in VibeHub, never in the repo) | unset: registration closed |
+| `CLAIM_UNOWNED_PROJECTS_FOR` | username that becomes PM of projects without members at its next login; remove after use | unset |
 | `TEST_DATABASE_URL` | tests only: disposable Postgres for the integration tests | unset |
 
 No secrets are stored in the repository or the Dockerfile. `.env*` files are git-ignored.

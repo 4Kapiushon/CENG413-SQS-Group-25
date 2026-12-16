@@ -21,7 +21,7 @@ from fastapi import FastAPI, Response
 from fastapi.responses import FileResponse, HTMLResponse
 from starlette.datastructures import MutableHeaders
 
-from app import api, api_sprints, api_testcases, db
+from app import api, api_auth, api_sprints, api_testcases, db
 
 logger = logging.getLogger("app")
 
@@ -172,6 +172,10 @@ def tracker_page() -> FileResponse:
     return FileResponse(TRACKER_PAGE, media_type="text/html")
 
 
+# Every /api data route needs a login (app/auth.py); /api/auth/register and /login
+# create one. /healthz, /readyz, /, /tracker and /api/info stay public.
+app.include_router(api_auth.router)
+app.include_router(api_auth.members)
 app.include_router(api.router)
 app.include_router(api_testcases.router)
 app.include_router(api_sprints.router)

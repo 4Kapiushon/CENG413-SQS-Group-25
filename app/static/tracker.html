@@ -7,6 +7,7 @@
 <style>
   :root { --line: #d0d7de; --muted: #59636e; --accent: #0b5cad; --warn-bg: #fff8c5; --err: #b42318; }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }  /* role-hidden forms and buttons stay hidden */
   body { font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: #1f2328; margin: 0; }
   header { padding: 1rem 1.5rem; border-bottom: 1px solid var(--line); }
   header h1 { margin: 0; font-size: 1.3rem; }
@@ -61,12 +62,23 @@
   .column.failed { border-top: 3px solid var(--err); }
   .column.verified { border-top: 3px solid #1a7f37; }
   .column.waiting_for_tests { border-top: 3px solid #9a6700; }
+  header .row { align-items: center; }
+  #auth-panel { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 360px)); gap: 1.5rem; padding: 1.5rem; }
+  #auth-panel[hidden], main[hidden] { display: none; }
+  .badge.role { border-color: var(--accent); color: var(--accent); }
 </style>
 </head>
 <body>
 <header>
-  <h1>Requirements, sprints and tests tracker</h1>
-  <p class="banner">Demo data only: there is no login yet, so anyone with this link can see and change the data.</p>
+  <div class="row">
+    <h1 class="grow">Requirements, sprints and tests tracker</h1>
+    <span id="account" class="row" hidden>
+      <span id="account-name" class="muted"></span>
+      <button type="button" id="logout">Log out</button>
+    </span>
+  </div>
+  <p class="banner">Each project shows what your role in it can do: the PM manages the project, epics,
+    members and sprints; the business analyst writes requirements; the QA analyst writes and runs tests.</p>
 </header>
 <div id="error" role="alert" hidden>
   <strong>Error:</strong>
@@ -74,7 +86,26 @@
   <button type="button" id="error-close">Dismiss</button>
 </div>
 
-<main>
+<section id="auth-panel" hidden aria-label="Log in">
+  <form id="login-form">
+    <h4>Log in</h4>
+    <label>Username <input name="username" required autocomplete="username" maxlength="40"></label>
+    <label>Password <input name="password" type="password" required autocomplete="current-password" maxlength="128"></label>
+    <button type="submit">Log in</button>
+  </form>
+  <form id="register-form">
+    <h4>Create an account</h4>
+    <label>Username <input name="username" required autocomplete="username" maxlength="40"
+      pattern="[a-z0-9][a-z0-9._\-]{2,39}" title="3 to 40 characters: lower-case letters, digits, '.', '_' or '-'"></label>
+    <label>Display name <input name="display_name" maxlength="100"></label>
+    <label>Password (12 or more characters) <input name="password" type="password" required minlength="12"
+      maxlength="128" autocomplete="new-password"></label>
+    <label>Team registration code <input name="registration_code" type="password" required autocomplete="off"></label>
+    <button type="submit">Create account</button>
+  </form>
+</section>
+
+<main id="app" hidden>
   <section aria-labelledby="projects-heading">
     <h2 id="projects-heading">Projects</h2>
     <div class="filters">
@@ -96,9 +127,26 @@
     <div id="project-detail" hidden>
       <div class="row">
         <h2 class="grow" id="project-name"></h2>
-        <button type="button" id="project-archive"></button>
+        <span class="badge role" id="project-role"></span>
+        <button type="button" id="project-archive" data-roles="pm"></button>
       </div>
       <p class="pre muted" id="project-description"></p>
+
+      <h3>Members</h3>
+      <ul class="items" id="members-list"></ul>
+      <button type="button" id="members-more" hidden>Load more</button>
+      <form id="member-form" data-roles="pm">
+        <h4>Add a member</h4>
+        <label>Username (they need an account) <input name="username" required maxlength="40"></label>
+        <label>Role
+          <select name="role">
+            <option value="pm">Project manager</option>
+            <option value="ba" selected>Business analyst</option>
+            <option value="qa">QA analyst</option>
+          </select>
+        </label>
+        <button type="submit">Add member</button>
+      </form>
 
       <h3>Epics</h3>
       <div class="filters">
@@ -113,7 +161,7 @@
       <ul class="items" id="epics-list"></ul>
       <button type="button" id="epics-more" hidden>Load more</button>
 
-      <form id="epic-form">
+      <form id="epic-form" data-roles="pm">
         <h4>New epic</h4>
         <label>Title <input name="title" required maxlength="200"></label>
         <label>Priority
@@ -140,7 +188,7 @@
       <ul class="items" id="requirements-list"></ul>
       <button type="button" id="requirements-more" hidden>Load more</button>
 
-      <form id="requirement-form">
+      <form id="requirement-form" data-roles="ba">
         <h4>New requirement</h4>
         <label>Title <input name="title" required maxlength="200"></label>
         <label>Epic <select name="epic_id"><option value="">No epic</option></select></label>
@@ -164,7 +212,7 @@
       <ul class="items" id="testcases-list"></ul>
       <button type="button" id="testcases-more" hidden>Load more</button>
 
-      <form id="testcase-form">
+      <form id="testcase-form" data-roles="qa">
         <h4>New test case</h4>
         <label>Title <input name="title" required maxlength="200"></label>
         <label>Description <textarea name="description" maxlength="5000"></textarea></label>
@@ -178,27 +226,27 @@
         <div class="row">
           <h3 class="grow" id="testcase-title"></h3>
           <span class="badge" id="testcase-status"></span>
-          <button type="button" id="testcase-copy">Copy</button>
-          <button type="button" id="testcase-archive"></button>
+          <button type="button" id="testcase-copy" data-roles="qa">Copy</button>
+          <button type="button" id="testcase-archive" data-roles="qa"></button>
         </div>
         <p class="pre muted" id="testcase-description"></p>
         <p class="hint" id="testcase-copied"></p>
 
         <h4>Steps</h4>
         <ol class="steps" id="edit-steps"></ol>
-        <button type="button" id="edit-steps-add">Add step</button>
-        <button type="button" id="edit-steps-save">Save steps</button>
+        <button type="button" id="edit-steps-add" data-roles="qa">Add step</button>
+        <button type="button" id="edit-steps-save" data-roles="qa">Save steps</button>
 
         <h4>Linked requirements</h4>
         <ul class="items" id="linked-requirements"></ul>
         <button type="button" id="linked-requirements-more" hidden>Load more</button>
-        <div class="filters">
+        <div class="filters" data-roles="qa">
           <label>Requirement <select id="link-requirement"></select></label>
           <button type="button" id="link-requirement-add">Link</button>
         </div>
 
         <h4>Runs</h4>
-        <form id="run-form">
+        <form id="run-form" data-roles="qa">
           <label>Tester name <input name="tester_name" maxlength="100"></label>
           <label>Note (build, environment) <textarea name="note" maxlength="5000"></textarea></label>
           <button type="submit">Start a run</button>
@@ -230,7 +278,7 @@
       <ul class="items" id="sprints-list"></ul>
       <button type="button" id="sprints-more" hidden>Load more</button>
 
-      <form id="sprint-form">
+      <form id="sprint-form" data-roles="pm">
         <h4>New sprint</h4>
         <label>Name <input name="name" required maxlength="200"></label>
         <label>Goal <textarea name="goal" maxlength="5000"></textarea></label>
@@ -245,8 +293,8 @@
         <div class="row">
           <h3 class="grow" id="board-title"></h3>
           <span class="badge" id="board-state"></span>
-          <button type="button" id="sprint-start">Start sprint</button>
-          <button type="button" id="sprint-close">Close sprint</button>
+          <button type="button" id="sprint-start" data-roles="pm">Start sprint</button>
+          <button type="button" id="sprint-close" data-roles="pm">Close sprint</button>
         </div>
         <p class="pre muted" id="board-goal"></p>
         <p class="hint" id="board-summary"></p>
@@ -268,6 +316,9 @@
 //  - Every request URL is built by apiUrl() from path segments and a params object, with
 //    encodeURIComponent and URLSearchParams. URLs are never joined by hand.
 //  - fetch() is called only inside api(); every failure is shown in the error banner.
+//  - Every write sends the session's CSRF token (X-CSRF-Token). A 401 shows the login form.
+//  - Controls a role cannot use are hidden (data-roles, can()); the API enforces the
+//    same rules and answers 403, so hiding them is only a convenience.
 
 const $ = (id) => document.getElementById(id);
 let currentProject = null;
@@ -276,6 +327,19 @@ let currentSprint = null;
 let openSprints = [];        // planned or active sprints of the current project
 const BOARD_REFRESH_MS = 15000;
 let epicTitles = new Map();   // epic id -> title, for the current project
+let me = null;                // the logged-in user, with the CSRF token
+const ROLE_LABELS = { pm: "Project manager", ba: "Business analyst", qa: "QA analyst" };
+
+// Can the logged-in user's role in the current project do this? (Same table as the API.)
+function can(...roles) {
+  return Boolean(currentProject) && roles.includes(currentProject.my_role);
+}
+
+function applyRoles() {
+  for (const node of document.querySelectorAll("[data-roles]")) {
+    node.hidden = !can(...node.dataset.roles.split(" "));
+  }
+}
 
 // Statuses are computed by the server (never stored); the page only shows them.
 const STATUS_LABELS = {
@@ -347,9 +411,10 @@ function errorDetail(data) {
 
 async function api(segments, { params, method = "GET", body } = {}) {
   const url = apiUrl(segments, params);
-  const init = { method };
+  const init = { method, headers: {} };
+  if (method !== "GET" && me) init.headers["X-CSRF-Token"] = me.csrf_token;
   if (body !== undefined) {
-    init.headers = { "Content-Type": "application/json" };
+    init.headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(body);
   }
   let response;
@@ -358,17 +423,71 @@ async function api(segments, { params, method = "GET", body } = {}) {
   } catch (networkError) {
     throw new Error(method + " " + url + " could not reach the server: " + networkError.message);
   }
-  const data = await response.json().catch(() => null);
+  const data = response.status === 204 ? null : await response.json().catch(() => null);
+  if (response.status === 401 && segments.join("/") !== "auth/login") showLoggedOut();
   if (!response.ok) {
-    throw new Error(method + " " + url + " failed (" + response.status + "): " + errorDetail(data));
+    const error = new Error(method + " " + url + " failed (" + response.status + "): " + errorDetail(data));
+    error.status = response.status;
+    throw error;
   }
   return data;
 }
 
+// --- Login ------------------------------------------------------------------------
+
+function showLoggedIn(user) {
+  me = user;
+  $("account-name").textContent = "Logged in as " + (user.display_name || user.username);
+  $("account").hidden = false;
+  $("auth-panel").hidden = true;
+  $("app").hidden = false;
+}
+
+function showLoggedOut() {
+  me = null;
+  currentProject = null;
+  currentSprint = null;
+  $("account").hidden = true;
+  $("auth-panel").hidden = false;
+  $("app").hidden = true;
+}
+
+async function startPage() {
+  try {
+    showLoggedIn(await api(["auth", "me"]));
+  } catch (error) {
+    if (error.status === 401) return;  // not logged in: the login form is showing
+    throw error;
+  }
+  await loadProjects(true);
+}
+
+for (const [formId, path, status] of [["login-form", "login", 200], ["register-form", "register", 201]]) {
+  $(formId).addEventListener("submit", async (event) => {
+    event.preventDefault();
+    try {
+      showError(null);
+      const user = await api(["auth", path], { method: "POST", body: formBody(event.target) });
+      event.target.reset();
+      showLoggedIn(user);
+      $("project-detail").hidden = true;
+      $("project-empty").hidden = false;
+      await loadProjects(true);
+    } catch (error) { showError(error); }
+  });
+}
+
+$("logout").addEventListener("click", async () => {
+  try {
+    await api(["auth", "logout"], { method: "POST" });
+  } catch (error) { showError(error); }
+  showLoggedOut();
+});
+
 function formBody(form) {
   const body = {};
   for (const [key, value] of new FormData(form)) {
-    const text = String(value).trim();
+    const text = key === "password" ? String(value) : String(value).trim();
     if (text !== "") body[key] = key === "epic_id" ? Number(text) : text;
   }
   return body;
@@ -423,6 +542,7 @@ const loadProjects = pagedList({
     if (currentProject && currentProject.id === project.id) open.setAttribute("aria-current", "true");
     open.addEventListener("click", () => selectProject(project.id).catch(showError));
     row.append(open);
+    row.append(el("span", ROLE_LABELS[project.my_role] || project.my_role, "badge role"));
     if (project.archived_at) row.append(el("span", "archived", "badge"));
     li.append(row);
     return li;
@@ -439,6 +559,8 @@ async function selectProject(projectId) {
   $("project-detail").hidden = false;
   $("project-name").textContent = currentProject.name;
   $("project-description").textContent = currentProject.description || "";
+  $("project-role").textContent = "Your role: " + (ROLE_LABELS[currentProject.my_role] || currentProject.my_role);
+  applyRoles();
   const archived = Boolean(currentProject.archived_at);
   $("project-archive").textContent = archived ? "Unarchive project" : "Archive project";
   for (const form of [$("epic-form"), $("requirement-form"), $("testcase-form")]) {
@@ -452,6 +574,7 @@ async function selectProject(projectId) {
   // Each section loads on its own: one failing request must not blank the others.
   await Promise.all([refreshEpicOptions().catch(showError), refreshOpenSprints().catch(showError)]);
   await Promise.all([
+    loadMembers(true).catch(showError),
     loadEpics(true).catch(showError),
     loadRequirements(true).catch(showError),
     loadTestCases(true).catch(showError),
@@ -481,6 +604,70 @@ $("project-archive").addEventListener("click", async () => {
 
 $("projects-archived").addEventListener("change", () => loadProjects(true).catch(showError));
 
+// --- Members ------------------------------------------------------------------
+// One role per person per project. Only the PM adds members or changes roles; the API
+// keeps at least one PM in every project.
+
+const loadMembers = pagedList({
+  listId: "members-list", moreId: "members-more", empty: "No members.",
+  segments: () => ["projects", currentProject.id, "members"],
+  params: () => ({}),
+  render: (member) => {
+    const li = el("li", null, "row");
+    li.append(el("span", member.display_name || member.username, "grow"));
+    li.append(el("span", member.username, "muted small"));
+    if (!can("pm")) {
+      li.append(el("span", ROLE_LABELS[member.role], "badge role"));
+      return li;
+    }
+    const role = el("select");
+    role.setAttribute("aria-label", "Role of " + member.username);
+    for (const [value, label] of Object.entries(ROLE_LABELS)) role.append(new Option(label, value));
+    role.value = member.role;
+    role.addEventListener("change", async () => {
+      try {
+        showError(null);
+        await api(["projects", currentProject.id, "members", member.user_id], { method: "PATCH", body: { role: role.value } });
+        await afterMemberChange();
+      } catch (error) { showError(error); role.value = member.role; }
+    });
+    const remove = el("button", "Remove");
+    remove.type = "button";
+    remove.addEventListener("click", async () => {
+      try {
+        showError(null);
+        await api(["projects", currentProject.id, "members", member.user_id, "remove"], { method: "POST" });
+        await afterMemberChange();
+      } catch (error) { showError(error); }
+    });
+    li.append(role, remove);
+    return li;
+  },
+});
+
+// Changing members can change (or remove) my own role in the project.
+async function afterMemberChange() {
+  await loadProjects(true);
+  try {
+    await selectProject(currentProject.id);
+  } catch (error) {
+    if (error.status !== 404) throw error;
+    $("project-detail").hidden = true;
+    $("project-empty").hidden = false;
+    currentProject = null;
+  }
+}
+
+$("member-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    showError(null);
+    await api(["projects", currentProject.id, "members"], { method: "POST", body: formBody(event.target) });
+    event.target.reset();
+    await loadMembers(true);
+  } catch (error) { showError(error); }
+});
+
 // --- Epics --------------------------------------------------------------------
 
 const loadEpics = pagedList({
@@ -498,6 +685,7 @@ const loadEpics = pagedList({
     if (epic.archived_at) row.append(el("span", "archived", "badge"));
     const toggle = el("button", epic.archived_at ? "Unarchive" : "Archive");
     toggle.type = "button";
+    toggle.hidden = !can("pm");
     toggle.disabled = Boolean(currentProject.archived_at);
     toggle.addEventListener("click", async () => {
       try {
@@ -560,6 +748,7 @@ const loadRequirements = pagedList({
       ? epicTitles.get(requirement.epic_id) || "epic #" + requirement.epic_id
       : "no epic";
     row.append(el("span", epicLabel, "badge"));
+    if (can("pm", "ba")) row.append(deleteButton(requirement));
     li.append(row);
     li.append(sprintControl(requirement));
     if (requirement.description) li.append(el("p", requirement.description, "pre small"));
@@ -582,6 +771,29 @@ const loadRequirements = pagedList({
     return li;
   },
 });
+
+// Delete asks for a second click instead of a dialog. A QA analyst does not see it
+// (and the API would answer 403, course slide 7).
+function deleteButton(requirement) {
+  const button = el("button", "Delete");
+  button.type = "button";
+  button.setAttribute("aria-label", "Delete requirement " + requirement.id);
+  let armed = false;
+  button.addEventListener("click", async () => {
+    if (!armed) {
+      armed = true;
+      button.textContent = "Click again to delete";
+      return;
+    }
+    try {
+      showError(null);
+      await api(["requirements", requirement.id], { method: "DELETE" });
+      await Promise.all([loadRequirements(true), loadSprints(true)]);
+      if (currentSprint) await loadBoard(currentSprint.id);
+    } catch (error) { showError(error); }
+  });
+  return button;
+}
 
 // "See linked tests": every linked test case with its status. Archived ones are shown
 // but do not count towards the requirement's status.
@@ -772,6 +984,7 @@ const loadLinkedRequirements = pagedList({
     li.append(statusBadge(requirement.status));
     const unlink = el("button", "Unlink");
     unlink.type = "button";
+    unlink.hidden = !can("qa");
     unlink.addEventListener("click", async () => {
       try {
         await api(["test-cases", currentTestCase.id, "requirements", requirement.id, "unlink"], { method: "POST" });
@@ -860,7 +1073,7 @@ async function openRun(runId) {
     actual.setAttribute("aria-label", "Actual result of step " + step.position);
     const save = el("button", "Save");
     save.type = "button";
-    for (const control of [choice, actual, save]) control.disabled = !run.is_latest;
+    for (const control of [choice, actual, save]) control.disabled = !run.is_latest || !can("qa");
     save.addEventListener("click", async () => {
       try {
         showError(null);
@@ -934,7 +1147,7 @@ function sprintControl(requirement) {
     box.append(go, el("span", STATUS_LABELS[requirement.sprint.state], "badge"));
     return box;
   }
-  if (openSprints.length === 0) return box;
+  if (openSprints.length === 0 || !can("pm")) return box;
   const choose = el("select");
   choose.setAttribute("aria-label", "Sprint for requirement " + requirement.id);
   for (const sprint of openSprints) choose.append(new Option(sprint.name, String(sprint.id)));
@@ -974,8 +1187,8 @@ async function loadBoard(sprintId) {
   $("board-live").textContent = sprint.state === "closed"
     ? "Closed: the board shows each requirement's status when the sprint closed."
     : "Live: cards move when test results change (refreshes every 15 s).";
-  $("sprint-start").hidden = sprint.state !== "planned";
-  $("sprint-close").hidden = sprint.state === "closed";
+  $("sprint-start").hidden = sprint.state !== "planned" || !can("pm");
+  $("sprint-close").hidden = sprint.state === "closed" || !can("pm");
   $("sprint-close").textContent = sprint.state === "planned" ? "Cancel sprint" : "Close sprint";
   for (const column of ["waiting_for_tests", "failed", "verified"]) {
     const list = $("board-" + column);
@@ -994,11 +1207,12 @@ function boardCard(card, sprint) {
   if (card.epic_title) facts.append(el("span", card.epic_title, "badge " + (card.epic_priority || "")));
   const t = card.tests;
   facts.append(el("span", t.linked + " tests: " + t.passed + "✓ " + t.failed + "✗ " + t.not_run + "·", "muted"));
-  if (sprint.state === "closed" && card.live_status !== card.status) {
+  if (card.deleted) facts.append(el("span", "deleted since", "badge"));
+  if (sprint.state === "closed" && card.live_status !== card.status && !card.deleted) {
     facts.append(el("span", "now: " + STATUS_LABELS[card.live_status], "badge status-" + card.live_status));
   }
   li.append(facts);
-  if (sprint.state !== "closed") {
+  if (sprint.state !== "closed" && can("pm")) {
     const remove = el("button", "Remove");
     remove.type = "button";
     remove.addEventListener("click", async () => {
@@ -1026,14 +1240,14 @@ for (const action of ["start", "close"]) {
 // Live board: reload while it is open and the tab is visible, so results QA records
 // elsewhere show up. Closed boards do not change, so they are not reloaded.
 setInterval(() => {
-  if (currentSprint && currentSprint.state !== "closed" && !$("board-panel").hidden
+  if (me && currentSprint && currentSprint.state !== "closed" && !$("board-panel").hidden
       && document.visibilityState === "visible") {
     loadBoard(currentSprint.id).catch(showError);
     loadSprints(true).catch(showError);
   }
 }, BOARD_REFRESH_MS);
 
-loadProjects(true).catch(showError);
+startPage().catch(showError);
 </script>
 </body>
 </html>

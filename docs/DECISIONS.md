@@ -6,6 +6,7 @@ Lasting decisions, newest first. Supersede an entry instead of stacking a new on
 
 - Slide 3, Manager / PM: "Creates the project. Enters the main requirements (epics).
   Opens sprints and puts requirements in them."
+- Slide 3, Business analyst: writes requirements under epics, adds acceptance criteria.
 - Slide 3, QA analyst: "Writes test cases linked to requirements. Adds test steps. Runs
   tests and sets results, with evidence if needed."
 - Slide 4: "Traceability: epic → requirement → test case → step → result. Live status:
@@ -23,6 +24,52 @@ Lasting decisions, newest first. Supersede an entry instead of stacking a new on
   security checks, README, AI log, demo ready." Demo: "Create a project, write a
   requirement and a test, put it in a sprint, run the test, fail one step, show the
   board change."
+- Slide 7 (optional): "Roles and permissions: Login, a role per project. A QA analyst
+  cannot delete a requirement. The API says 403. Evidence attachments: Add a screenshot
+  or file to a test result. Size and type limits. Files must survive a restart. AI
+  features: Priority suggestions, draft test cases, sprint summary. The user accepts or
+  rejects. Your own AI API key, never in the code."
+
+## ADR-005 Login, a role per project, requirement delete (phase 5a) (2026-12-16, accepted)
+
+### Context
+Slide 7 asks for login and a role per project, with QA getting 403 on requirement delete.
+VibeHub has no SSO provider configured for this service, so the platform auth proxy
+(the plan in ADR-001) cannot be used; asking course staff would make 5a wait.
+
+### Decision
+- **App-managed accounts.** Registration needs `REGISTRATION_CODE`, a VibeHub secret
+  env var (never in the repository); without it registration is closed. Passwords:
+  scrypt (Python's hashlib; N=2^14, r=8, p=1, 16-byte salt), 12 to 128 characters, at
+  most two hashes at once. Users are keyed on `user_key` (`local:<uuid>`), so a platform
+  login can be added later without changing roles or data.
+- **Sessions in Postgres** (`user_sessions`): the cookie `__Host-session` holds 32 random
+  bytes, the table only their SHA-256. 12 h idle, 7 days at most, logout deletes the row.
+  Expired rows are removed during logins (no scheduled job; it would run on every replica).
+- **CSRF:** every write needs the session's token in `X-CSRF-Token`; a write whose
+  `Origin` is another site is refused. `SameSite=Lax` on the cookie as well.
+- **Rate limits** in Postgres (`login_attempts`): 5 failed logins per account or 10 wrong
+  registration codes in 15 minutes give 429.
+- **Roles** (`project_members`): one per user per project, `pm`, `ba` or `qa`. The creator
+  of a project is its PM; the PM adds members by username and keeps at least one PM. The
+  role x action table is `ACTIONS` in `app/auth.py` (README, Login and roles): strict
+  slide 3 roles, plus the PM may delete requirements. Not a member: 404; role not
+  allowed: 403; no login: 401. `/healthz`, `/readyz`, `/`, `/tracker`, `/api/info` stay public.
+- **Requirement delete** (`DELETE /api/requirements/{id}`, supersedes ADR-002's "no
+  delete" for requirements): a soft delete (`deleted_at`). The requirement leaves lists,
+  status, links and its open sprint; closed sprints' boards keep it, marked `deleted`,
+  because they are history. No undelete endpoint.
+- **Existing data:** migration 0005 gives old projects no members. `CLAIM_UNOWNED_PROJECTS_FOR`
+  (a username) makes that user PM of every project without members when they next log in
+  or register; the team removes the setting after it has run.
+- Never logged or returned: passwords, the registration code, session and CSRF tokens.
+
+### Consequences
+- The page shows a login form; controls a role cannot use are hidden (the API enforces).
+- Accepted risk: no password reset (a teammate re-registers), no email. Anyone with the
+  code can register, but sees nothing until a PM adds them to a project.
+- Tests: every endpoint × every role (`test_auth.py`, its own copy of the table), sessions,
+  CSRF, rate limits, the claim and soft delete. The full suite takes about 3 minutes in CI.
 
 ## ADR-004 Sprints and the live board (phase 4) (2026-12-15, accepted)
 
@@ -54,7 +101,7 @@ right away. ADR-001: board columns are the requirement statuses.
   every 15 s while the board is open and the tab is visible. No server push: that would
   need shared pub/sub across replicas.
 - **Roles:** with no login before phase 5, anyone can create, start and close sprints;
-  "the PM opens sprints" is enforced with roles in phase 5.
+  "the PM opens sprints" is enforced with roles in phase 5. (Superseded by ADR-005: only the PM.)
 
 ### Consequences
 - The slide 9 demo is an integration test that walks the API end to end.
@@ -109,7 +156,7 @@ Course slides: projects "create, edit, archive", epics "with priority"; requirem
 login until phase 5, so anyone with the URL can change data (ADR-001, accepted risk).
 
 ### Decision
-- No hard deletes before login exists. Projects and epics have `archived_at`
+- No hard deletes before login exists. (ADR-005 adds a soft delete for requirements only.) Projects and epics have `archived_at`
   (archive/unarchive endpoints); archived items are hidden from lists unless
   `?include_archived=true`. Requirements have no delete. Foreign keys do not cascade.
 - An archived project refuses new epics and requirements (409); a requirement cannot be
@@ -183,7 +230,7 @@ the role × action table.
 
 ### Consequences
 - Accepted risk: until phase 5 the app has no login and is public, so anyone with the URL
-  can read and change tracker data. Demo data only until then.
+  can read and change tracker data. Demo data only until then. (Closed by ADR-005: login and roles.)
 - Memory: about 70–105 MiB per pod after phase 1 (limit 350 MiB); still one uvicorn worker.
 - Test runs and results are kept forever, indexed on `(project_id, created_at)`; revisit
   retention past about 100k rows.

@@ -1,4 +1,18 @@
-# Only for running the tests locally / in CI. NOT installed in the Docker image.
+# Test tools: for the Dockerfile's test stage, CI and local runs. NOT in the runtime image.
+# Fully pinned, transitive dependencies included (platform rule: install only pinned versions).
+# The runtime dependencies come from requirements.txt.
 -r requirements.txt
+
 pytest==9.1.1
 httpx==0.28.1
+
+# Required by pytest
+iniconfig==2.3.1
+packaging==26.4
+pluggy==1.7.0
+Pygments==2.21.0
+colorama==0.4.6 ; sys_platform == "win32"
+
+# Required by httpx (anyio and idna are pinned in requirements.txt)
+httpcore==1.0.9
+certifi==2026.11.20

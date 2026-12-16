@@ -20,3 +20,4 @@ One line per capability. Status: planned · wip · shipped · deprecated.
 | derived-status | shipped | Test and requirement status from slide 6, computed when read; requirement `?status=` filter, linked tests | app/status.py | test-runs | stored-status | app/status.py |
 | sprints | shipped | Sprints planned → active → closed, one active per project, requirements in one open sprint, live summary | app/api_sprints.py | requirements, derived-status | hard-delete, reopen | app/models.py `Sprint` |
 | sprint-board | shipped | Board columns = requirement status; live while open (page reloads every 15 s), frozen at close | app/api_sprints.py | sprints, derived-status | — | app/api_sprints.py `get_board` |
+| ci-tests | shipped | Tests in the pipeline: Dockerfile `test` stage (unit tests; a failure fails the VibeHub build) and GitHub Actions (all tests with Postgres and Node, no skips) | .github/workflows/tests.yml | — | — | Dockerfile `test` stage |

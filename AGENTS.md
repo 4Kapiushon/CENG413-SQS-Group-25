@@ -6,6 +6,9 @@ New capability → add/update **one** row in `docs/FEATURES.md` in the same chan
 Prefer the paths in FEATURES over re-listing the whole repo.
 
 Run `pytest` after every change. The team approves every commit, push, build and deploy.
+No VibeHub build of a commit whose GitHub Actions `tests` run is not green (finished and
+passed): check the run for that exact commit first. The build itself runs only the unit
+tests (Dockerfile `test` stage); Actions runs all of them with Postgres and Node.
 
 After each phase or each fix that went through a VibeHub build, append a row to
 `docs/AI-LOG-DRAFT.md` (date, tool, task, what the team changed or decided, one AI

@@ -5,8 +5,7 @@
 .vibehub/
 *.md
 docs/
-test_*.py
-requirements-dev.txt
 **/__pycache__/
 .pytest_cache/
 .venv/
+.github/

@@ -14,6 +14,27 @@ needs_postgres = pytest.mark.skipif(
     not TEST_DATABASE_URL, reason="set TEST_DATABASE_URL to a disposable Postgres"
 )
 
+# In CI every test must run: REQUIRE_ALL_TESTS=1 turns any skipped test into a failed run,
+# so a missing Postgres or Node cannot hide 61 tests behind a green result.
+REQUIRE_ALL_TESTS = os.environ.get("REQUIRE_ALL_TESTS") == "1"
+_skipped: list[str] = []
+
+
+def pytest_runtest_logreport(report):
+    if report.skipped:
+        _skipped.append(report.nodeid)
+
+
+def pytest_sessionfinish(session, exitstatus):
+    if REQUIRE_ALL_TESTS and _skipped and exitstatus == 0:
+        session.exitstatus = 1
+
+
+def pytest_terminal_summary(terminalreporter):
+    if REQUIRE_ALL_TESTS and _skipped:
+        terminalreporter.section("REQUIRE_ALL_TESTS", red=True)
+        terminalreporter.write_line(f"{len(_skipped)} tests were skipped; in CI every test must run.")
+
 
 def empty_test_database() -> None:
     """Drop every table in the test database (reflected, so no SQL strings)."""

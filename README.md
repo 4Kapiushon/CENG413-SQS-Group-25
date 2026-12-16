@@ -1,5 +1,7 @@
 # CENG413-SQS-Group-25
 
+[![tests](https://github.com/4Kapiushon/CENG413-SQS-Group-25/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/4Kapiushon/CENG413-SQS-Group-25/actions/workflows/tests.yml)
+
 Group 25 (4 members)
 
 Arsalan Akbar Tunio (220218366)
@@ -106,6 +108,33 @@ docker stop tracker-pg    # --rm removes it
 The `/tracker` page tests run the page's own script in Node.js (any recent version on
 `PATH`) to check every URL it requests; without Node they are skipped.
 
+## CI
+
+The tests run in two places; both must be green before a release.
+
+| Where | When | Tests | Time | A failure blocks |
+|---|---|---|---|---|
+| GitHub Actions (`.github/workflows/tests.yml`) | every push and pull request to `main` | all 160: unit, Postgres 16 integration, Node page tests | about 2 min | nothing by itself: we don't start a VibeHub build of a red commit (AGENTS.md) |
+| VibeHub build (`test` stage of the `Dockerfile`) | every build | the 99 that need neither Postgres nor Node (61 skip) | about 10 s | the image: no image is pushed, so nothing can be deployed |
+
+In Actions, `REQUIRE_ALL_TESTS=1` turns any skipped test into a failed run, so a
+missing database or Node cannot hide tests behind a green result. The runtime image
+copies the app from the `test` stage, so it holds exactly the code that passed;
+it contains no tests and no pytest. Test tools are pinned in `requirements-dev.txt`.
+
+**Reading a failure**
+
+- **GitHub:** the badge above and the commit turn red (✗). Open the run under
+  *Actions → tests*, step *Run all tests*: pytest's summary lists each
+  `FAILED test_file.py::test_name` with its assertion. A list of skipped tests under
+  `REQUIRE_ALL_TESTS` means Postgres or Node was missing, not that a test failed.
+- **VibeHub:** the build's `build` step is *Failed*. Its log ends with pytest's
+  report (`FAILED …`, `1 failed, 98 passed, 61 skipped`), then
+  `RUN python -m pytest … did not complete successfully: exit code: 1`. No image is
+  pushed and the live release is unchanged. The scans before the build step still run.
+
+Run the same check as VibeHub locally with `docker build .`.
+
 ## Configuration (environment variables only)
 
 | Variable | Meaning | Default |
@@ -127,7 +156,8 @@ docker run --rm -p 8080:8080 tracker
 ```
 
 The image is multi-stage, uses pinned dependencies (`requirements.txt`), runs as
-the non-root user 65532. It has no Docker `HEALTHCHECK`: VibeHub (Kubernetes)
+the non-root user 65532. Its `test` stage runs the unit tests; a failing test fails
+the build (see CI). It has no Docker `HEALTHCHECK`: VibeHub (Kubernetes)
 probes `/healthz` and `/readyz` itself. Every response carries basic security
 headers (`nosniff`, no framing, a strict referrer policy).
 

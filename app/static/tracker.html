@@ -53,6 +53,9 @@
   .result .record { grid-column: 2 / 4; display: flex; gap: .4rem; flex-wrap: wrap; align-items: start; }
   .result .record textarea { flex: 1; min-height: 2.2rem; }
   .hint { font-size: .85rem; color: var(--muted); margin: .25rem 0; }
+  .result .evidence { grid-column: 2 / 4; display: flex; flex-direction: column; gap: .25rem; }
+  .result .evidence ul { list-style: none; margin: 0; padding: 0; }
+  .result .evidence li { display: flex; gap: .5rem; align-items: center; }
   .board { display: grid; grid-template-columns: repeat(3, 1fr); gap: .75rem; margin-top: .5rem; }
   @media (max-width: 760px) { .board { grid-template-columns: 1fr; } }
   .column { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: .5rem; min-height: 4rem; }
@@ -316,6 +319,7 @@
 //  - Every request URL is built by apiUrl() from path segments and a params object, with
 //    encodeURIComponent and URLSearchParams. URLs are never joined by hand.
 //  - fetch() is called only inside api(); every failure is shown in the error banner.
+//    An evidence file is the one body that is not JSON: api() sends a File as it is.
 //  - Every write sends the session's CSRF token (X-CSRF-Token). A 401 shows the login form.
 //  - Controls a role cannot use are hidden (data-roles, can()); the API enforces the
 //    same rules and answers 403, so hiding them is only a convenience.
@@ -413,7 +417,12 @@ async function api(segments, { params, method = "GET", body } = {}) {
   const url = apiUrl(segments, params);
   const init = { method, headers: {} };
   if (method !== "GET" && me) init.headers["X-CSRF-Token"] = me.csrf_token;
-  if (body !== undefined) {
+  if (typeof Blob !== "undefined" && body instanceof Blob) {
+    // An evidence file: the raw bytes. The server checks the type from the contents,
+    // so the browser's guess is not sent.
+    init.headers["Content-Type"] = "application/octet-stream";
+    init.body = body;
+  } else if (body !== undefined) {
     init.headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(body);
   }
@@ -1056,6 +1065,7 @@ async function openRun(runId) {
   $("run-hint").textContent = run.is_latest
     ? (run.note ? run.note + " · " : "") + "Set each step's result; statuses update at once."
     : "An older run is history: start a new run to test again.";
+  const evidence = await fetchAll(["runs", run.id, "evidence"]);
   const results = $("run-results");
   results.replaceChildren();
   for (const step of run.results) {
@@ -1086,9 +1096,90 @@ async function openRun(runId) {
       } catch (error) { showError(error); }
     });
     record.append(choice, actual, save);
-    row.append(record);
+    row.append(record, evidenceBox(run, step, evidence.filter((file) => file.position === step.position)));
     results.append(row);
   }
+}
+
+// --- Evidence (phase 5b) ------------------------------------------------------------
+// Screenshots or files on a step result: PNG, JPEG or PDF, at most 2 MiB each and 5 per
+// step. The QA analyst attaches and removes them on the latest run; everyone can open them.
+// The server checks every rule (type from the contents, size, the project and tracker
+// caps) and its error goes to the banner.
+
+const EVIDENCE_MAX_BYTES = 2 * 1024 * 1024;
+const EVIDENCE_PER_STEP = 5;
+
+function sizeText(bytes) {
+  return bytes >= 1024 * 1024 ? (bytes / (1024 * 1024)).toFixed(1) + " MiB" : Math.max(1, Math.round(bytes / 1024)) + " KiB";
+}
+
+function evidenceBox(run, step, files) {
+  const box = el("div", null, "evidence");
+  const editable = run.is_latest && can("qa");
+  const list = el("ul");
+  for (const file of files) {
+    const li = el("li");
+    const open = el("a", file.filename);
+    open.href = apiUrl(["evidence", file.id, "file"]);
+    open.target = "_blank";
+    open.rel = "noopener noreferrer";
+    li.append(open, el("span", sizeText(file.size_bytes) + " · " + file.uploaded_by, "muted small"));
+    if (editable) li.append(removeEvidenceButton(run, file));
+    list.append(li);
+  }
+  if (files.length) box.append(list);
+  if (editable && files.length < EVIDENCE_PER_STEP) {
+    const picker = el("input");
+    picker.type = "file";
+    picker.accept = ".png,.jpg,.jpeg,.pdf";
+    picker.setAttribute("aria-label", "Evidence file for step " + step.position);
+    const add = el("button", "Attach");
+    add.type = "button";
+    add.addEventListener("click", () => {
+      const file = picker.files && picker.files[0];
+      if (!file) { showError(new Error("Choose a PNG, JPEG or PDF file first.")); return; }
+      uploadEvidence(run.id, step.position, file).catch(showError);
+    });
+    const row = el("div", null, "record");
+    row.append(picker, add, el("span", "PNG, JPEG or PDF, at most 2 MiB", "muted small"));
+    box.append(row);
+  }
+  return box;
+}
+
+async function uploadEvidence(runId, position, file) {
+  showError(null);
+  if (file.size > EVIDENCE_MAX_BYTES) {
+    throw new Error("The file is " + sizeText(file.size) + "; evidence files can be at most 2 MiB.");
+  }
+  await api(["runs", runId, "steps", position, "evidence"], {
+    method: "POST", params: { name: file.name }, body: file,
+  });
+  await openRun(runId);
+}
+
+// Remove asks for a second click instead of a dialog (as Delete does for requirements).
+function removeEvidenceButton(run, file) {
+  const button = el("button", "Remove");
+  button.type = "button";
+  button.setAttribute("aria-label", "Remove evidence " + file.filename);
+  let armed = false;
+  button.addEventListener("click", () => {
+    if (!armed) {
+      armed = true;
+      button.textContent = "Click again to remove";
+      return;
+    }
+    removeEvidence(run.id, file.id).catch(showError);
+  });
+  return button;
+}
+
+async function removeEvidence(runId, evidenceId) {
+  showError(null);
+  await api(["evidence", evidenceId, "remove"], { method: "POST" });
+  await openRun(runId);
 }
 
 async function selectTestCaseStatus() {

@@ -114,7 +114,8 @@ def test_shutdown_closes_database_connections(monkeypatch):
 
 def test_migration_history_is_one_straight_line():
     scripts = ScriptDirectory.from_config(migrate.alembic_config())
-    assert scripts.get_heads() == ["0005"]
+    assert scripts.get_heads() == ["0006"]
+    assert scripts.get_revision("0006").down_revision == "0005"
     assert scripts.get_revision("0005").down_revision == "0004"
     assert scripts.get_revision("0003").down_revision == "0002"
     assert scripts.get_revision("0002").down_revision == "0001"
@@ -138,7 +139,7 @@ def test_migrate_on_startup_runs_with_database(monkeypatch):
 
 # --- Integration (real Postgres) ----------------------------------------------
 
-HEAD = "0005"
+HEAD = "0006"
 
 
 @pytest.fixture

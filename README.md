@@ -14,10 +14,10 @@ Praneeth Nishshanka Pimburawe Gedara (220218303)
 CENG413 term project: a tracker for requirements, sprints and tests, built with
 Python (FastAPI) and deployed on VibeHub. The current release is the skeleton
 (health probes, landing page, `/api/info`, API docs pages) plus the database
-layer and migrations (phase 1), projects, epics and requirements (phase 2), and
-test cases, runs and the derived status (phase 3), and sprints with the live board
-(phase 4), with a page at `/tracker`; optional login and roles follow in the phases in
-[`docs/DECISIONS.md`](docs/DECISIONS.md).
+layer and migrations (phase 1), projects, epics and requirements (phase 2),
+test cases, runs and the derived status (phase 3), sprints with the live board
+(phase 4), login and a role per project (phase 5a) and evidence attachments (phase 5b),
+with a page at `/tracker`. The phases are in [`docs/DECISIONS.md`](docs/DECISIONS.md).
 
 Feature list: [`docs/FEATURES.md`](docs/FEATURES.md). Notes for AI agents: [`AGENTS.md`](AGENTS.md).
 
@@ -58,6 +58,8 @@ Every endpoint below needs a login (see Login and roles); without one it answers
 | `GET` / `POST /api/test-cases/{id}/requirements`, `POST …/requirements/{rid}/unlink` | linked requirements, link, unlink |
 | `POST` / `GET /api/test-cases/{id}/runs` | start a run (copies the steps), run history newest first |
 | `GET /api/runs/{id}`, `PATCH /api/runs/{id}/steps/{position}` | a run with its results; set a step's result |
+| `POST /api/runs/{id}/steps/{position}/evidence?name=` | attach a file to a step result (the body is the raw file) |
+| `GET /api/runs/{id}/evidence`, `GET /api/evidence/{id}/file`, `POST /api/evidence/{id}/remove` | a run's evidence (names and sizes only), download one file, remove it |
 | `POST` / `GET /api/projects/{id}/sprints` (`?state=`) | create, list (each with its live summary) |
 | `GET` / `PATCH /api/sprints/{id}`, `POST …/start`, `POST …/close` | read, edit, start, close (planned → active → closed) |
 | `POST /api/sprints/{id}/requirements`, `POST …/requirements/{rid}/remove` | put a requirement in the sprint, remove it |
@@ -67,7 +69,7 @@ Every endpoint below needs a login (see Login and roles); without one it answers
 - Lists: `?limit=` (default 50, max 200) and `?after=<last id>`; responses are
   `{"items": [...], "next_after": <id or null>}`. Archived items only with `?include_archived=true`.
 - Request bodies reject unknown fields (422) and may be at most 64 KiB (2 MiB when they carry a
-  test case's steps); a larger body gets 413. Duplicate project name (any case): 409.
+  test case's steps or an evidence file); a larger body gets 413. Duplicate project name (any case): 409.
   Epic from another project or archived: 422. New items in an archived project: 409.
 - Archive instead of delete (ADR-002 in `docs/DECISIONS.md`). Exceptions (ADR-003): replacing
   a test case's steps, and unlinking a test case. The one `DELETE` is a requirement's (ADR-005):
@@ -76,6 +78,13 @@ Every endpoint below needs a login (see Login and roles); without one it answers
 - Status is never stored. Every requirement and test case response carries the status
   computed from the latest runs, using the slide 6 rules in `app/status.py` (ADR-003).
   Only the latest run of a test case takes results.
+- Evidence (ADR-006): PNG, JPEG or PDF, recognised from the file's contents; the name's
+  extension must match (else 415). At most 2 MiB per file (413), 5 files per step result,
+  25 MiB per project and 100 MiB for the whole tracker (`EVIDENCE_TOTAL_MAX_MIB`). Over a cap:
+  409, e.g. "This project's evidence is full: 24.1 of 25 MiB used, and this file needs 1.4 MiB.
+  Remove old evidence first." Files are stored in Postgres, so they survive restarts and
+  redeploys. Evidence changes only on the latest run of a test case that is not archived.
+  Removing a file deletes it.
 - Sprints (ADR-004): one active sprint per project; a requirement is in at most one open
   sprint; a closed sprint cannot change and its board shows each requirement's status
   at close.
@@ -108,6 +117,8 @@ adds people who have an account. A project always keeps at least one PM.
 | **Delete a requirement** | ✓ | ✓ | **403** |
 | Create, edit, copy, archive test cases; edit steps; link or unlink requirements | 403 | 403 | ✓ |
 | Start a run, set step results | 403 | 403 | ✓ |
+| View and download evidence | ✓ | ✓ | ✓ |
+| Attach or remove evidence | 403 | 403 | ✓ |
 | Create, edit, start or close sprints; add or remove sprint requirements | ✓ | 403 | 403 |
 
 Not a member of the project: 404 (its existence is not revealed). Not logged in: 401.
@@ -158,8 +169,8 @@ The tests run in two places; both must be green before a release.
 
 | Where | When | Tests | Time | A failure blocks |
 |---|---|---|---|---|
-| GitHub Actions (`.github/workflows/tests.yml`) | every push and pull request to `main` | all 244: unit, Postgres 16 integration, Node page tests | about 3 min | nothing by itself: we don't start a VibeHub build of a red commit (AGENTS.md) |
-| VibeHub build (`test` stage of the `Dockerfile`) | every build | the 114 that need neither Postgres nor Node (130 skip) | about 15 s | the image: no image is pushed, so nothing can be deployed |
+| GitHub Actions (`.github/workflows/tests.yml`) | every push and pull request to `main` | all 311: unit, Postgres 16 integration, Node page tests | about 3 min | nothing by itself: we don't start a VibeHub build of a red commit (AGENTS.md) |
+| VibeHub build (`test` stage of the `Dockerfile`) | every build | the 155 that need neither Postgres nor Node (156 skip) | about 15 s | the image: no image is pushed, so nothing can be deployed |
 
 In Actions, `REQUIRE_ALL_TESTS=1` turns any skipped test into a failed run, so a
 missing database or Node cannot hide tests behind a green result. The runtime image
@@ -173,7 +184,7 @@ it contains no tests and no pytest. Test tools are pinned in `requirements-dev.t
   `FAILED test_file.py::test_name` with its assertion. A list of skipped tests under
   `REQUIRE_ALL_TESTS` means Postgres or Node was missing, not that a test failed.
 - **VibeHub:** the build's `build` step is *Failed*. Its log ends with pytest's
-  report (`FAILED …`, `1 failed, 113 passed, 130 skipped`), then
+  report (`FAILED …`, `1 failed, 154 passed, 156 skipped`), then
   `RUN python -m pytest … did not complete successfully: exit code: 1`. No image is
   pushed and the live release is unchanged. The scans before the build step still run.
 
@@ -190,6 +201,7 @@ Run the same check as VibeHub locally with `docker build .`.
 | `DB_POOL_MAX` | database connections per pod (keep pods × this under Postgres' limit) | `5` |
 | `REGISTRATION_CODE` | team code needed to create an account (secret: set it in VibeHub, never in the repo) | unset: registration closed |
 | `CLAIM_UNOWNED_PROJECTS_FOR` | username that becomes PM of projects without members at its next login; remove after use | unset |
+| `EVIDENCE_TOTAL_MAX_MIB` | cap for all evidence files in the tracker, in MiB (a positive whole number, or the app does not start); check the Postgres disk before raising it (ADR-006) | `100` |
 | `TEST_DATABASE_URL` | tests only: disposable Postgres for the integration tests | unset |
 
 No secrets are stored in the repository or the Dockerfile. `.env*` files are git-ignored.

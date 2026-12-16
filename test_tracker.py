@@ -384,7 +384,9 @@ class Option { constructor(text, value) { this.text = text; this.value = value; 
 const requested = [];
 async function fetch(url, init) {
   const method = (init && init.method) || "GET";
-  requested.push({ method, url, headers: (init && init.headers) || {} });
+  const sent = init && init.body;
+  requested.push({ method, url, headers: (init && init.headers) || {},
+                   body: sent instanceof Blob ? { blob: sent.size } : sent === undefined ? null : sent });
   const path = new URL(url, window.location.origin).pathname;
   if (path === "/api/auth/me") {
     if (scenario.logged_out) return { ok: false, status: 401, json: async () => ({ detail: "Log in first." }) };
@@ -422,6 +424,12 @@ async function fetch(url, init) {
                    epic_title: "E", epic_priority: "high" };
     body = { sprint: listItem(scenario.sprint_id), columns: { waiting_for_tests: [], failed: [card], verified: [] } };
   }
+  if (/^\/api\/runs\/\d+\/evidence$/.test(path)) {
+    body = { items: [{ id: scenario.evidence_id, run_id: scenario.run_id, position: 1,
+                       filename: scenario.evidence_name || "shot.png", content_type: "image/png",
+                       size_bytes: 2048, sha256: "0".repeat(64), uploaded_by: "quinn.qa",
+                       created_at: "2026-12-16T00:00:00Z" }], next_after: null };
+  }
   if (/^\/api\/runs\/\d+$/.test(path)) {
     body = { ...listItem(scenario.run_id), is_latest: true, results: [{ ...step, result: "failed", actual_result: null }] };
   }
@@ -435,7 +443,7 @@ const fire = async (id, type) => { for (const fn of byId(id).listeners[type] || 
   const html = fs.readFileSync(pagePath, "utf8");
   const script = html.slice(html.indexOf("<script>") + 8, html.indexOf("</script>"));
   const context = vm.createContext({
-    document, window, fetch, Option, URL, URLSearchParams, setTimeout, console,
+    document, window, fetch, Option, URL, URLSearchParams, setTimeout, console, Blob,
     setInterval: () => 0,  // the live-board timer is not run here
   });
   vm.runInContext(script, context);
@@ -463,6 +471,20 @@ const fire = async (id, type) => { for (const fn of byId(id).listeners[type] || 
   byId("sprints-state").value = "active"; await fire("sprints-state", "change");
   await context.selectSprint(scenario.sprint_id).catch(context.showError);
   await settle();
+  // What the open run shows: every node under the results, with its text and link.
+  const runView = [];
+  const walk = (node) => {
+    if (!node || typeof node !== "object") return;
+    runView.push({ tag: node.tag, text: node.textContent, href: node.href || null, type: node.type || null,
+                   disabled: node.disabled });
+    for (const child of node.children || []) walk(child);
+  };
+  walk(byId("run-results"));
+  if (scenario.upload) {  // the QA analyst attaches a file, then removes one
+    const file = new File([new Uint8Array(scenario.upload)], "shot.png", { type: "text/html" });
+    await context.uploadEvidence(scenario.run_id, 1, file).catch(context.showError);
+    await context.removeEvidence(scenario.run_id, scenario.evidence_id).catch(context.showError);
+  }
   if (scenario.writes) {  // writes a user can make with one click: archive, then log out
     await fire("project-archive", "click");
     await fire("logout", "click");
@@ -472,6 +494,7 @@ const fire = async (id, type) => { for (const fn of byId(id).listeners[type] || 
     error: { hidden: byId("error").hidden, text: byId("error-text").textContent },
     shownErrors,
     loginShown: byId("auth-panel").hidden === false && byId("app").hidden === true,
+    runView,
   }));
 })().catch((error) => { console.error(error); process.exit(1); });
 """
@@ -481,7 +504,7 @@ def run_page(tmp_path, **scenario):
     harness = tmp_path / "harness.js"
     harness.write_text(PAGE_HARNESS, encoding="utf-8")
     scenario = {"project_id": 1, "epic_id": 1, "requirement_id": 1, "test_case_id": 1, "run_id": 1,
-                "sprint_id": 1, "role": "pm", **scenario}
+                "sprint_id": 1, "evidence_id": 1, "role": "pm", **scenario}
     result = subprocess.run(
         ["node", str(harness), str(TRACKER_PAGE.resolve()), json.dumps(scenario)],
         capture_output=True, text=True, timeout=30, check=True,
@@ -502,6 +525,9 @@ ALLOWED_QUERY = {
     re.compile(r"^/api/test-cases/\d+/requirements$"): {"limit", "after"},
     re.compile(r"^/api/test-cases/\d+/runs$"): {"limit", "after"},
     re.compile(r"^/api/runs/\d+$"): set(),
+    re.compile(r"^/api/runs/\d+/evidence$"): {"limit", "after"},
+    re.compile(r"^/api/runs/\d+/steps/\d+/evidence$"): {"name"},
+    re.compile(r"^/api/evidence/\d+/remove$"): set(),
     re.compile(r"^/api/auth/me$"): set(),
     re.compile(r"^/api/projects/\d+/members$"): {"limit", "after"},
 }
@@ -517,7 +543,7 @@ def test_every_page_request_url_is_well_formed(tmp_path):
     assert any("/test-cases" in u and "status=failed" in u and "include_archived=true" in u for u in urls)
     assert any("/sprints" in u and "state=active" in u for u in urls)
     for path in ["/api/requirements/4/test-cases", "/api/test-cases/5", "/api/test-cases/5/requirements",
-                 "/api/test-cases/5/runs", "/api/runs/6", "/api/sprints/8/board"]:
+                 "/api/test-cases/5/runs", "/api/runs/6", "/api/runs/6/evidence", "/api/sprints/8/board"]:
         assert any(urlsplit(u).path == path for u in urls), path
     for url in urls:
         assert url.count("?") <= 1, url
@@ -615,3 +641,50 @@ def test_page_builds_urls_only_through_apiurl():
     # api() and fetchAll() always get path segments (an array), never a ready-made URL.
     for call in re.finditer(r"\b(api|fetchAll)\(\s*(?!segments\b)(\S)", code):
         assert call.group(2) == "[", code[call.start():call.start() + 60]
+
+
+# --- Evidence on the page (phase 5b) --------------------------------------------------
+
+def _buttons(page):
+    return [n["text"] for n in page["runView"] if n.get("tag") == "button"]
+
+
+@needs_node
+def test_evidence_names_are_text_and_links_go_through_apiurl(tmp_path):
+    name = '<img src=x onerror="alert(1)">.png'
+    page = run_page(tmp_path, role="qa", run_id=6, evidence_id=9, evidence_name=name)
+    links = [n for n in page["runView"] if n.get("tag") == "a"]
+    assert [(n["text"], n["href"]) for n in links] == [(name, "/api/evidence/9/file")]
+    assert not any(n.get("tag") == "img" for n in page["runView"])  # shown as text, never as HTML
+    assert page["shownErrors"] == []
+
+
+@needs_node
+@pytest.mark.parametrize("role", ["pm", "ba"])
+def test_only_the_qa_analyst_sees_attach_and_remove(tmp_path, role):
+    page = run_page(tmp_path, role=role)
+    assert any(n.get("tag") == "a" for n in page["runView"])  # everyone can open the file
+    assert "Attach" not in _buttons(page) and "Remove" not in _buttons(page)
+    assert not any(n.get("type") == "file" for n in page["runView"])
+
+
+@needs_node
+def test_qa_attaches_and_removes_through_api_with_the_csrf_token(tmp_path):
+    page = run_page(tmp_path, role="qa", run_id=6, evidence_id=9, upload=300)
+    assert "Attach" in _buttons(page) and "Remove" in _buttons(page)
+    writes = [r for r in page["requested"] if r["method"] != "GET"]
+    assert [r["url"] for r in writes] == ["/api/runs/6/steps/1/evidence?name=shot.png", "/api/evidence/9/remove"]
+    upload = writes[0]
+    assert upload["body"] == {"blob": 300}  # the raw file, not JSON
+    # The browser said text/html; the page sends no type of its own, the server checks the bytes.
+    assert upload["headers"]["Content-Type"] == "application/octet-stream"
+    for request in writes:
+        assert request["headers"].get("X-CSRF-Token") == "csrf-test-token"
+    assert page["shownErrors"] == []
+
+
+@needs_node
+def test_a_file_over_2_mib_is_refused_in_the_banner_before_uploading(tmp_path):
+    page = run_page(tmp_path, role="qa", upload=2 * 1024 * 1024 + 1)
+    assert not any(r["url"].startswith("/api/runs/1/steps/") for r in page["requested"])
+    assert any("at most 2 MiB" in text for text in page["shownErrors"])

@@ -315,6 +315,20 @@ class StepResultOut(ResponseModel):
     updated_at: datetime
 
 
+class EvidenceOut(ResponseModel):
+    """An evidence file's metadata. Never its contents: those come only from
+    GET /api/evidence/{id}/file."""
+    id: int
+    run_id: int
+    position: int
+    filename: str
+    content_type: Literal["image/png", "image/jpeg", "application/pdf"]
+    size_bytes: int
+    sha256: str
+    uploaded_by: str = Field(description="Username of the QA analyst who attached it.")
+    created_at: datetime
+
+
 class SprintSummary(BaseModel):
     """Requirements per board column: live while open, as at close once closed."""
     total: int

@@ -1,5 +1,7 @@
 """Shared test helpers. Not part of the runtime image (only the Dockerfile test stage has it)."""
 import os
+import struct
+import zlib
 
 import pytest
 from fastapi.testclient import TestClient
@@ -123,3 +125,30 @@ def make_requirement(team, project_id, title="User can log in", **extra):
     response = team.ba.post(f"/api/projects/{project_id}/requirements", json={"title": title, **extra})
     assert response.status_code == 201, response.text
     return response.json()
+
+
+# --- Evidence files (phase 5b) --------------------------------------------------------
+
+def _png_chunk(kind: bytes, data: bytes) -> bytes:
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+
+# A real 1 x 1 PNG (opens in any viewer).
+TINY_PNG = (b"\x89PNG\r\n\x1a\n"
+            + _png_chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+            + _png_chunk(b"IDAT", zlib.compress(b"\x00\xff\x00\x00"))
+            + _png_chunk(b"IEND", b""))
+TINY_JPEG = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
+TINY_PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
+
+
+def png_of_size(size: int) -> bytes:
+    """A PNG of exactly this many bytes (padding after IEND, which viewers ignore)."""
+    assert size >= len(TINY_PNG)
+    return TINY_PNG + b"\x00" * (size - len(TINY_PNG))
+
+
+def attach(client, run_id: int, position: int = 1, content: bytes = TINY_PNG, name: str = "shot.png"):
+    """Upload evidence the way the page does: raw bytes, the name as a query parameter."""
+    return client.post(f"/api/runs/{run_id}/steps/{position}/evidence", params={"name": name},
+                       content=content, headers={"Content-Type": "application/octet-stream"})

@@ -7,6 +7,7 @@ app/auth.py, so a mistake in the app's table fails here (docs/DECISIONS.md ADR-0
 """
 import hashlib
 import logging
+import re
 from datetime import timedelta
 
 import pytest
@@ -19,7 +20,9 @@ from conftest import (
     PASSWORD,
     REGISTRATION_CODE,
     TEST_DATABASE_URL,
+    TINY_PNG,
     Team,
+    attach,
     make_epic,
     make_project,
     make_requirement,
@@ -55,6 +58,7 @@ EXPECTED_ROLES = {
     "requirement.delete": {"pm", "ba"},   # QA gets 403 (slide 7); the PM may also delete
     "test_case.write": {"qa"},
     "run.write": {"qa"},
+    "evidence.write": {"qa"},           # PM and BA view and download, never remove (5b)
     "sprint.write": {"pm"},
 }
 
@@ -89,10 +93,7 @@ def test_every_data_route_needs_a_login(dummy_database):
     protected = [(m, p) for m, p in _operations() if (m, p) not in PUBLIC]
     assert len(protected) >= 45
     for method, path in protected:
-        url = path.replace("{", "").replace("}", "").replace("_id", "").replace("position", "1")
-        url = "/".join("1" if part.isidentifier() and part in {"project", "epic", "requirement", "test_case",
-                                                               "run", "sprint", "user"} else part
-                       for part in url.split("/"))
+        url = re.sub(r"\{[^}]+\}", "1", path)  # every path parameter becomes 1
         response = client.request(method.upper(), url, json={})
         assert response.status_code == 401, (method, path, response.status_code)
 
@@ -363,8 +364,11 @@ def _scenario(team, n):
     sprint = team.pm.post(f"/api/projects/{pid}/sprints", json={"name": "S"}).json()
     team.pm.post(f"/api/sprints/{sprint['id']}/requirements", json={"requirement_id": req["id"]})
     qa_user = team.qa.get("/api/auth/me").json()["id"]
+    evidence = attach(team.qa, run["id"])
+    assert evidence.status_code == 201, evidence.text
     return {"project": pid, "epic": epic["id"], "requirement": req["id"], "free": req2["id"],
-            "test_case": case["id"], "run": run["id"], "sprint": sprint["id"], "qa_user": qa_user}
+            "test_case": case["id"], "run": run["id"], "sprint": sprint["id"], "qa_user": qa_user,
+            "evidence": evidence.json()["id"]}
 
 
 # (method, url template, body, action). Each must answer 2xx for the allowed roles.
@@ -384,6 +388,8 @@ ENDPOINTS = [
     ("GET", "/api/projects/{project}/sprints", None, "read"),
     ("GET", "/api/sprints/{sprint}", None, "read"),
     ("GET", "/api/sprints/{sprint}/board", None, "read"),
+    ("GET", "/api/runs/{run}/evidence", None, "read"),
+    ("GET", "/api/evidence/{evidence}/file", None, "read"),
     ("PATCH", "/api/projects/{project}", {"description": "x"}, "project.edit"),
     ("POST", "/api/projects/{project}/archive", None, "project.edit"),
     ("POST", "/api/projects/{project}/unarchive", None, "project.edit"),
@@ -407,6 +413,8 @@ ENDPOINTS = [
     ("POST", "/api/test-cases/{test_case}/requirements/{requirement}/unlink", None, "test_case.write"),
     ("POST", "/api/test-cases/{test_case}/runs", {}, "run.write"),
     ("PATCH", "/api/runs/{run}/steps/1", {"result": "failed"}, "run.write"),
+    ("POST", "/api/runs/{run}/steps/1/evidence", TINY_PNG, "evidence.write"),  # raw file body
+    ("POST", "/api/evidence/{evidence}/remove", None, "evidence.write"),
     ("POST", "/api/projects/{project}/sprints", {"name": "S2"}, "sprint.write"),
     ("PATCH", "/api/sprints/{sprint}", {"goal": "g"}, "sprint.write"),
     ("POST", "/api/sprints/{sprint}/start", None, "sprint.write"),
@@ -420,7 +428,8 @@ def test_the_endpoint_table_covers_every_project_route():
     """A new endpoint without a row here fails: every route must state its roles."""
     covered = {(m.lower(), url) for m, url, _, _ in ENDPOINTS}
     normalise = {"project_id": "project", "epic_id": "epic", "requirement_id": "requirement",
-                 "test_case_id": "test_case", "run_id": "run", "sprint_id": "sprint", "user_id": "qa_user"}
+                 "test_case_id": "test_case", "run_id": "run", "sprint_id": "sprint", "user_id": "qa_user",
+                 "evidence_id": "evidence"}
     for method, path in _operations():
         if (method, path) in PUBLIC or path.startswith("/api/auth/") or path == "/api/projects":
             continue
@@ -440,6 +449,8 @@ def test_every_role_gets_the_right_answer(database, method, template, body, acti
 
     def call(client, ids):
         url = template.format(**ids)
+        if isinstance(body, bytes):
+            return attach(client, ids["run"], content=body)
         json_body = None if body is None else {
             k: (ids[v[1:-1]] if isinstance(v, str) and v.startswith("{") else v) for k, v in body.items()
         }

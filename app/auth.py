@@ -227,6 +227,7 @@ ROLE_NAMES = {"pm": "project manager", "ba": "business analyst", "qa": "QA analy
 # creates the project, enters epics, opens sprints and puts requirements in them; the
 # BA writes requirements and acceptance criteria; the QA writes test cases and steps,
 # runs tests and sets results. Slide 7: a QA analyst cannot delete a requirement.
+# Evidence (phase 5b, ADR-006): QA attaches and removes it; every member views it.
 ACTIONS: dict[str, tuple[set[str], str]] = {
     "read": ({"pm", "ba", "qa"}, "read this project"),
     "project.edit": ({"pm"}, "change or archive the project"),
@@ -236,6 +237,7 @@ ACTIONS: dict[str, tuple[set[str], str]] = {
     "requirement.delete": ({"pm", "ba"}, "delete requirements"),
     "test_case.write": ({"qa"}, "create or change test cases"),
     "run.write": ({"qa"}, "run tests or set results"),
+    "evidence.write": ({"qa"}, "attach or remove evidence"),
     "sprint.write": ({"pm"}, "create or change sprints"),
 }
 

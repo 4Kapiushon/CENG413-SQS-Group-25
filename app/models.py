@@ -1,4 +1,4 @@
-"""Tracker tables (phases 2 to 5a). Must match the migrations exactly; a test compares them.
+"""Tracker tables (phases 2 to 5b). Must match the migrations exactly; a test compares them.
 
 Archive instead of delete (docs/DECISIONS.md, ADR-002): projects, epics and test cases
 are archived (archived_at set) and runs are never deleted, so the foreign keys do not
@@ -24,6 +24,7 @@ from sqlalchemy import (
     Identity,
     Index,
     Integer,
+    LargeBinary,
     PrimaryKeyConstraint,
     String,
     Text,
@@ -41,6 +42,9 @@ TESTER_NAME_MAX = 100
 ROLES = ("pm", "ba", "qa")
 USERNAME_MAX = 40
 DISPLAY_NAME_MAX = 100
+EVIDENCE_TYPES = ("image/png", "image/jpeg", "application/pdf")
+EVIDENCE_FILE_MAX = 2 * 1024 * 1024
+EVIDENCE_NAME_MAX = 120
 
 
 class Base(DeclarativeBase):
@@ -363,3 +367,55 @@ class LoginAttempt(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     key: Mapped[str] = mapped_column(String(100))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+# --- Evidence attachments (phase 5b, ADR-006) ----------------------------------------
+
+class EvidenceFile(Base):
+    """A file attached to a step result: metadata only. The contents are in EvidenceBlob,
+    a separate table with no relationship from here, so listing or joining evidence never
+    loads file contents (a test checks every list request). Removal is a real delete;
+    the database deletes the blob with it (ON DELETE CASCADE)."""
+
+    __tablename__ = "evidence_files"
+    __table_args__ = (
+        CheckConstraint(
+            "content_type IN ('image/png', 'image/jpeg', 'application/pdf')",
+            name="ck_evidence_files_content_type",
+        ),
+        CheckConstraint(
+            f"size_bytes BETWEEN 1 AND {EVIDENCE_FILE_MAX}", name="ck_evidence_files_size_bytes"
+        ),
+        Index("ix_evidence_files_test_step_result_id", "test_step_result_id"),
+        Index("ix_evidence_files_project_id", "project_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    project_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("projects.id", name="fk_evidence_files_project_id")
+    )
+    test_step_result_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("test_step_results.id", name="fk_evidence_files_test_step_result_id")
+    )
+    filename: Mapped[str] = mapped_column(String(EVIDENCE_NAME_MAX))
+    content_type: Mapped[str] = mapped_column(String(30))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    uploaded_by: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", name="fk_evidence_files_uploaded_by")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class EvidenceBlob(Base):
+    """The contents of one evidence file. Only the download endpoint reads this table.
+    Storage EXTERNAL (set in migration 0006): PNG, JPEG and PDF are already compressed."""
+
+    __tablename__ = "evidence_blobs"
+
+    evidence_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("evidence_files.id", name="fk_evidence_blobs_evidence_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    content: Mapped[bytes] = mapped_column(LargeBinary)

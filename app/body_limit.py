@@ -8,7 +8,8 @@ login. This middleware refuses a body over the limit with 413:
     without Content-Length, or with a Content-Length that lies).
 
 Every body gets DEFAULT_LIMIT, except the routes in LARGE_BODY_ROUTES: their valid
-bodies can be bigger (a test case's steps: 100 steps x 2 x 2 000 characters).
+bodies can be bigger (a test case's steps: 100 steps x 2 x 2 000 characters; an evidence
+file: 2 MiB, the same as its limit in app/api_evidence.py).
 test_body_limit.py checks that the largest valid body of each kind still fits.
 """
 import re
@@ -23,6 +24,7 @@ LARGE_LIMIT = 2 * 1024 * 1024
 LARGE_BODY_ROUTES = [
     ("POST", re.compile(r"/api/projects/\d+/test-cases")),   # create a test case with its steps
     ("PUT", re.compile(r"/api/test-cases/\d+/steps")),       # replace a test case's steps
+    ("POST", re.compile(r"/api/runs/\d+/steps/\d+/evidence")),  # attach a file (ADR-006)
 ]
 
 

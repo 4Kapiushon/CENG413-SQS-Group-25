@@ -30,6 +30,56 @@ Lasting decisions, newest first. Supersede an entry instead of stacking a new on
   features: Priority suggestions, draft test cases, sprint summary. The user accepts or
   rejects. Your own AI API key, never in the code."
 
+## ADR-006 Evidence attachments in Postgres (phase 5b) (2026-12-16, accepted)
+
+Replaces the object-storage notes in ADR-001 (runtime rules) and ADR-003 (decision).
+
+### Context
+Slide 7: "Evidence attachments: Add a screenshot or file to a test result. Size and type
+limits. Files must survive a restart." ADR-001 planned an object storage component. No
+platform rule requires one: AGENTS.md only forbids durable state on container disk, and the
+`object-storage-app-integration` pack ("blobs in object storage") applies to projects that use
+such a component. Installing one needs a maintainer and adds an S3 library, a second system to
+keep consistent, and a storage container in CI. The VibeHub packs, the Postgres template and
+the project context do not state how much storage the Postgres component has. The team gave
+the numbers on 2026-12-16: a **1 GiB disk with 407 MiB used** (336 MiB WAL, 31 MiB data), so
+about 617 MiB free. Every uploaded byte is also written to the WAL, so an upload briefly
+needs about twice its size on disk until that WAL is recycled.
+
+### Decision
+- **Files are stored in Postgres**, which survives restarts and redeploys. Contents live in
+  their own table, `evidence_blobs` (one row per file, `content bytea`, storage `EXTERNAL`
+  because PNG, JPEG and PDF are already compressed). Metadata lives in `evidence_files`.
+  Only the download endpoint reads `evidence_blobs`; a test fails if any other request does.
+- **Limits:** 2 MiB per file; 5 files per step result; **25 MiB per project**; **100 MiB
+  for the whole tracker**, overridable with the env var `EVIDENCE_TOTAL_MAX_MIB` (a positive
+  whole number; anything else stops the app at startup). 100 MiB of evidence plus its WAL
+  stays well inside the ~617 MiB free, and 25 MiB lets four projects fill up before the
+  tracker does. Over a cap, the upload gets 409 and the page banner shows how much is used:
+  "This project's evidence is full: 24.1 of 25 MiB used, and this file needs 1.4 MiB. Remove
+  old evidence first." or "The tracker's evidence storage is full: 99.2 of 100 MiB used, and
+  this file needs 1.4 MiB. Remove old evidence first." Both totals are `SUM(size_bytes)` over
+  `evidence_files`, checked inside the upload transaction after a transaction advisory lock,
+  so two uploads at once cannot both slip under a cap.
+- **Types:** PNG, JPEG, PDF, recognised from the file's first bytes; the name's extension must
+  match. The browser's content type is ignored. Stored and served type = the detected type.
+- **Roles:** QA attaches and removes, on the latest run of a test case that is not archived
+  (as for results, ADR-003); every member views and downloads.
+- **Removal** deletes the file (a real delete, like unlinking, ADR-003).
+- **Downloads** send `nosniff`, `Content-Security-Policy: sandbox`, and `Content-Disposition`
+  (images inline, PDF as attachment) with a cleaned file name.
+
+### Consequences
+- No component, no new dependency, one transaction per upload: no orphan files.
+- The database grows with evidence (at most 25 MiB per project, 100 MiB in all) and so do
+  its backups; removing evidence frees space for reuse, it does not shrink the database
+  files at once. The caps count file sizes, not disk use: WAL and table overhead come on top.
+- Raising `EVIDENCE_TOTAL_MAX_MIB` should wait until someone checks the disk again.
+- Uploads queue behind one lock; that is fine for a class tracker, not for heavy traffic.
+- A download holds its file (at most 2 MiB) in memory; a few at a time at most.
+- If evidence outgrows Postgres, moving the contents to object storage is one migration and
+  one module; `evidence_files` stays.
+
 ## ADR-005 Login, a role per project, requirement delete (phase 5a) (2026-12-16, accepted)
 
 ### Context
@@ -137,7 +187,7 @@ computed when read, never stored.
 - **Narrow exceptions to ADR-002 (no hard deletes):** `PUT /api/test-cases/{id}/steps`
   replaces the step list, so removed steps are deleted (runs keep their copy); a test case
   can be unlinked from a requirement (`POST …/unlink`). There is still no `DELETE` verb.
-- Evidence attachments stay in phase 5 (they need object storage).
+- Evidence attachments stay in phase 5 (they need object storage). (Replaced by ADR-006: they are stored in Postgres.)
 - **Packaging (supersedes the ADR-001 line):** the Dockerfile copies `main.py` and the whole `app/` folder, so new files under `app/` need no new `COPY` line; anything outside `app/` still does.
   Since the CI change the runtime stage copies them from the `test` stage, so a new file outside `app/` needs a `COPY` line in both stages.
 - **OS updates and the build cache (2026-12-16):** the build reused the cached `apt-get upgrade`
@@ -200,9 +250,16 @@ VibeHub injects `DATABASE_URL`. SQLAlchemy 2 + Alembic + psycopg 3, pinned in
   without a database stops receiving traffic but is not restarted.
 - Every list endpoint takes `limit` (default 50, max 200) and a cursor. Nothing loads a
   whole table.
+- **Request body limits (2026-12-16):** VibeHub's proxy passed bodies of at least 30 MiB, and
+  the app read any body into memory before checking it, even on the public login. Now every
+  body over 64 KiB gets 413 before a route reads it (`app/body_limit.py`), checked from
+  `Content-Length` and again while reading. Only the two routes that take a test case's
+  steps allow 2 MiB: 100 steps of 2 × 2 000 characters can reach about 1.2 MB of JSON.
+  The evidence upload also allows 2 MiB, its file limit (ADR-006).
+  A test builds the largest valid body of every route from its schema and checks it fits.
 - Statuses are computed by queries when read, not stored, so they cannot drift.
 - No durable files on pod disk. Evidence attachments (phase 5) go to an object storage
-  component.
+  component. (Replaced by ADR-006: evidence files are stored in Postgres; still nothing on pod disk.)
 
 **Status roll-up** (from each test case's latest run):
 - Test: any step failed → **failed**; all steps passed → **passed**; otherwise (some
@@ -242,9 +299,3 @@ the role × action table.
 ### Testing
 Tests that need the database run against a Postgres container in Docker locally, with the
 same migrations. Tests without the database keep running with plain `pytest`.
-- **Request body limits (2026-12-16):** VibeHub's proxy passed bodies of at least 30 MiB, and
-  the app read any body into memory before checking it, even on the public login. Now every
-  body over 64 KiB gets 413 before a route reads it (`app/body_limit.py`), checked from
-  `Content-Length` and again while reading. Only the two routes that take a test case's
-  steps allow 2 MiB: 100 steps of 2 × 2 000 characters can reach about 1.2 MB of JSON.
-  A test builds the largest valid body of every route from its schema and checks it fits.

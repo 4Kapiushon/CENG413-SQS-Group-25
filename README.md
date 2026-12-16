@@ -206,6 +206,11 @@ the build (see CI). It has no Docker `HEALTHCHECK`: VibeHub (Kubernetes)
 probes `/healthz` and `/readyz` itself. Every response carries basic security
 headers (`nosniff`, no framing, a strict referrer policy).
 
+The runtime stage installs Debian's security updates, but the build caches that step. If
+the VibeHub image scan blocks on a package that has a published fix (`FINDING:` and
+`BLOCK:` in the `image-scan` log), set `APT_REFRESH` in the `Dockerfile` to today's date and
+rebuild: the changed step runs the upgrade again.
+
 ## AI use log
 
 | Tool | Task | What we changed | One mistake it made |

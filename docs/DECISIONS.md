@@ -140,6 +140,10 @@ computed when read, never stored.
 - Evidence attachments stay in phase 5 (they need object storage).
 - **Packaging (supersedes the ADR-001 line):** the Dockerfile copies `main.py` and the whole `app/` folder, so new files under `app/` need no new `COPY` line; anything outside `app/` still does.
   Since the CI change the runtime stage copies them from the `test` stage, so a new file outside `app/` needs a `COPY` line in both stages.
+- **OS updates and the build cache (2026-12-16):** the build reused the cached `apt-get upgrade`
+  layer, so build 20261216.3 shipped `login`/`passwd` without Debian's published fix and the
+  image scan blocked it. The step now starts with `ARG APT_REFRESH` (a date); changing the date
+  reruns the upgrade.
 
 ### Consequences
 - Each slide 6 rule and each example of the design is a unit test on the Python rules;

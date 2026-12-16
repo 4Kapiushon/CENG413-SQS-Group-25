@@ -23,8 +23,13 @@ FROM python:3.12-slim-bookworm AS runtime
 WORKDIR /app
 
 # Apply OS security updates, remove pip (not needed at runtime; the base image's
-# pip 25.0.1 had 5 known CVEs in the image scan), then create an unprivileged user (uid 65532)
-RUN apt-get update \
+# pip 25.0.1 had 5 known CVEs in the image scan), then create an unprivileged user (uid 65532).
+# The build reuses this layer from its cache, so it would keep old packages after Debian
+# publishes a fix. When the image scan blocks on a fixed package, set APT_REFRESH to today's
+# date: the changed command makes the build run the upgrade again (docs/DECISIONS.md).
+ARG APT_REFRESH=2026-12-16
+RUN echo "apt refresh $APT_REFRESH" \
+ && apt-get update \
  && apt-get -y upgrade \
  && rm -rf /var/lib/apt/lists/* \
  && pip uninstall -y pip \

@@ -32,6 +32,8 @@ Feature list: [`docs/FEATURES.md`](docs/FEATURES.md). Notes for AI agents: [`AGE
   `/readyz` answers 503 while the database is unreachable (no traffic, no
   restart); `/healthz` never touches the database.
 - VibeHub builds the `main` branch from GitHub, so push before building.
+- To restart the pod, use the **Restart** button on the service's **Runtime** page in VibeHub.
+  Deploying the image that is already running again does not restart it.
 - Kubernetes probes `GET /healthz` (liveness) and `GET /readyz` (readiness)
   every 10 s. Those requests are left out of the access log on purpose.
 

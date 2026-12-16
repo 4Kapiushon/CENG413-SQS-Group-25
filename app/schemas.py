@@ -4,10 +4,10 @@ Every request model rejects unknown fields (extra="forbid"), so a client cannot
 set id, project_id, archived_at or timestamps through the body. Text is trimmed;
 an empty optional text becomes null; a required field cannot be set to null.
 """
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Generic, Literal, TypeVar
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 
 from app.models import TESTER_NAME_MAX, TITLE_MAX
 from app.status import RequirementStatus, TestStatus
@@ -19,6 +19,7 @@ STEPS_MAX = 100
 
 Priority = Literal["low", "medium", "high", "critical"]
 StepResult = Literal["passed", "failed", "not_run"]
+SprintState = Literal["planned", "active", "closed"]
 
 
 def _strip(value):
@@ -149,6 +150,28 @@ class StepResultUpdate(RequestModel):
     _result_not_null = field_validator("result")(_not_null)
 
 
+# --- Sprints ------------------------------------------------------------------
+
+class SprintCreate(RequestModel):
+    name: Title
+    goal: Description = None
+    start_date: date | None = None
+    end_date: date | None = None
+
+    @model_validator(mode="after")
+    def _dates_in_order(self):
+        if self.start_date and self.end_date and self.end_date < self.start_date:
+            raise ValueError("end_date must not be before start_date")
+        return self
+
+
+class SprintUpdate(SprintCreate):
+    """Name, goal and dates. The state changes only through start and close."""
+    name: Title | None = None
+
+    _name_not_null = field_validator("name")(_not_null)
+
+
 # --- Responses ----------------------------------------------------------------
 
 class ResponseModel(BaseModel):
@@ -184,6 +207,12 @@ class TestSummary(BaseModel):
     not_run: int
 
 
+class SprintRef(BaseModel):
+    id: int
+    name: str
+    state: SprintState
+
+
 class RequirementOut(ResponseModel):
     id: int
     project_id: int
@@ -195,6 +224,7 @@ class RequirementOut(ResponseModel):
     updated_at: datetime
     status: RequirementStatus = Field(description="Derived from linked tests; never stored.")
     tests: TestSummary
+    sprint: SprintRef | None = Field(description="The planned or active sprint it is in, if any.")
 
 
 class StepOut(ResponseModel):
@@ -242,6 +272,51 @@ class StepResultOut(ResponseModel):
     result: StepResult
     actual_result: str | None
     updated_at: datetime
+
+
+class SprintSummary(BaseModel):
+    """Requirements per board column: live while open, as at close once closed."""
+    total: int
+    waiting_for_tests: int
+    failed: int
+    verified: int
+
+
+class SprintOut(ResponseModel):
+    id: int
+    project_id: int
+    name: str
+    goal: str | None
+    start_date: date | None
+    end_date: date | None
+    state: SprintState
+    started_at: datetime | None
+    closed_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+    summary: SprintSummary
+
+
+class BoardCard(BaseModel):
+    id: int
+    title: str
+    epic_id: int | None
+    epic_title: str | None
+    epic_priority: Priority | None
+    status: RequirementStatus = Field(description="The card's column (as at close for a closed sprint).")
+    live_status: RequirementStatus = Field(description="The requirement's status now.")
+    tests: TestSummary
+
+
+class BoardColumns(BaseModel):
+    waiting_for_tests: list[BoardCard]
+    failed: list[BoardCard]
+    verified: list[BoardCard]
+
+
+class Board(BaseModel):
+    sprint: SprintOut
+    columns: BoardColumns
 
 
 class RunDetail(RunOut):

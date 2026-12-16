@@ -52,6 +52,15 @@
   .result .record { grid-column: 2 / 4; display: flex; gap: .4rem; flex-wrap: wrap; align-items: start; }
   .result .record textarea { flex: 1; min-height: 2.2rem; }
   .hint { font-size: .85rem; color: var(--muted); margin: .25rem 0; }
+  .board { display: grid; grid-template-columns: repeat(3, 1fr); gap: .75rem; margin-top: .5rem; }
+  @media (max-width: 760px) { .board { grid-template-columns: 1fr; } }
+  .column { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: .5rem; min-height: 4rem; }
+  .column h4 { margin: 0 0 .4rem; display: flex; justify-content: space-between; }
+  .column ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .4rem; }
+  .card { border: 1px solid var(--line); border-radius: 6px; padding: .4rem .5rem; background: #fff; }
+  .column.failed { border-top: 3px solid var(--err); }
+  .column.verified { border-top: 3px solid #1a7f37; }
+  .column.waiting_for_tests { border-top: 3px solid #9a6700; }
 </style>
 </head>
 <body>
@@ -206,6 +215,48 @@
           <div id="run-results"></div>
         </div>
       </section>
+
+      <h3>Sprints</h3>
+      <div class="filters">
+        <label>State
+          <select id="sprints-state">
+            <option value="">All</option>
+            <option value="planned">Planned</option>
+            <option value="active">Active</option>
+            <option value="closed">Closed</option>
+          </select>
+        </label>
+      </div>
+      <ul class="items" id="sprints-list"></ul>
+      <button type="button" id="sprints-more" hidden>Load more</button>
+
+      <form id="sprint-form">
+        <h4>New sprint</h4>
+        <label>Name <input name="name" required maxlength="200"></label>
+        <label>Goal <textarea name="goal" maxlength="5000"></textarea></label>
+        <div class="filters">
+          <label>Start <input type="date" name="start_date"></label>
+          <label>End <input type="date" name="end_date"></label>
+        </div>
+        <button type="submit">Create sprint</button>
+      </form>
+
+      <section class="panel" id="board-panel" hidden aria-live="polite">
+        <div class="row">
+          <h3 class="grow" id="board-title"></h3>
+          <span class="badge" id="board-state"></span>
+          <button type="button" id="sprint-start">Start sprint</button>
+          <button type="button" id="sprint-close">Close sprint</button>
+        </div>
+        <p class="pre muted" id="board-goal"></p>
+        <p class="hint" id="board-summary"></p>
+        <p class="hint" id="board-live"></p>
+        <div class="board">
+          <div class="column waiting_for_tests"><h4>Waiting for tests <span id="count-waiting_for_tests"></span></h4><ul id="board-waiting_for_tests"></ul></div>
+          <div class="column failed"><h4>Failed <span id="count-failed"></span></h4><ul id="board-failed"></ul></div>
+          <div class="column verified"><h4>Verified <span id="count-verified"></span></h4><ul id="board-verified"></ul></div>
+        </div>
+      </section>
     </div>
   </section>
 </main>
@@ -221,13 +272,21 @@
 const $ = (id) => document.getElementById(id);
 let currentProject = null;
 let currentTestCase = null;
+let currentSprint = null;
+let openSprints = [];        // planned or active sprints of the current project
+const BOARD_REFRESH_MS = 15000;
 let epicTitles = new Map();   // epic id -> title, for the current project
 
 // Statuses are computed by the server (never stored); the page only shows them.
 const STATUS_LABELS = {
   passed: "Passed", failed: "Failed", not_run: "Not run",
   verified: "Verified", waiting_for_tests: "Waiting for tests",
+  planned: "Planned", active: "Active", closed: "Closed",
 };
+
+function summaryText(summary) {
+  return summary.waiting_for_tests + " waiting · " + summary.failed + " failed · " + summary.verified + " verified";
+}
 
 function statusBadge(status) {
   return el("span", STATUS_LABELS[status] || status, "badge status-" + status);
@@ -385,14 +444,18 @@ async function selectProject(projectId) {
   for (const form of [$("epic-form"), $("requirement-form"), $("testcase-form")]) {
     for (const control of form.elements) control.disabled = archived;
   }
+  for (const control of $("sprint-form").elements) control.disabled = archived;
   currentTestCase = null;
+  currentSprint = null;
   $("testcase-detail").hidden = true;
+  $("board-panel").hidden = true;
   // Each section loads on its own: one failing request must not blank the others.
-  await refreshEpicOptions().catch(showError);
+  await Promise.all([refreshEpicOptions().catch(showError), refreshOpenSprints().catch(showError)]);
   await Promise.all([
     loadEpics(true).catch(showError),
     loadRequirements(true).catch(showError),
     loadTestCases(true).catch(showError),
+    loadSprints(true).catch(showError),
   ]);
 }
 
@@ -498,6 +561,7 @@ const loadRequirements = pagedList({
       : "no epic";
     row.append(el("span", epicLabel, "badge"));
     li.append(row);
+    li.append(sprintControl(requirement));
     if (requirement.description) li.append(el("p", requirement.description, "pre small"));
     if (requirement.acceptance_criteria) {
       const details = el("details");
@@ -664,6 +728,8 @@ async function refreshStatuses() {
   await Promise.all([
     loadTestCases(true).catch(showError),
     loadRequirements(true).catch(showError),
+    loadSprints(true).catch(showError),
+    currentSprint ? loadBoard(currentSprint.id).catch(showError) : null,
   ]);
 }
 
@@ -816,6 +882,156 @@ async function selectTestCaseStatus() {
   currentTestCase = await api(["test-cases", currentTestCase.id]);
   setStatusBadge($("testcase-status"), currentTestCase.status);
 }
+
+// --- Sprints ------------------------------------------------------------------------
+// The PM opens sprints and puts requirements in them (slide 3). States:
+// planned -> active -> closed; closing a planned sprint cancels it; no reopen.
+
+const loadSprints = pagedList({
+  listId: "sprints-list", moreId: "sprints-more", empty: "No sprints.",
+  segments: () => ["projects", currentProject.id, "sprints"],
+  params: () => ({ state: $("sprints-state").value }),
+  render: (sprint) => {
+    const li = el("li");
+    const row = el("div", null, "row");
+    const open = el("button", sprint.name, "link grow");
+    open.type = "button";
+    open.addEventListener("click", () => selectSprint(sprint.id).catch(showError));
+    row.append(open, el("span", STATUS_LABELS[sprint.state], "badge"));
+    // The sprint's live summary next to its name (slide 4).
+    row.append(el("span", summaryText(sprint.summary), "muted small"));
+    li.append(row);
+    return li;
+  },
+});
+
+$("sprints-state").addEventListener("change", () => loadSprints(true).catch(showError));
+
+async function refreshOpenSprints() {
+  const sprints = await fetchAll(["projects", currentProject.id, "sprints"]);
+  openSprints = sprints.filter((sprint) => sprint.state !== "closed");
+}
+
+$("sprint-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    showError(null);
+    const sprint = await api(["projects", currentProject.id, "sprints"], { method: "POST", body: formBody(event.target) });
+    event.target.reset();
+    await refreshOpenSprints();
+    await Promise.all([loadSprints(true), loadRequirements(true)]);
+    await selectSprint(sprint.id);
+  } catch (error) { showError(error); }
+});
+
+// A requirement row shows its open sprint, or lets the PM put it in one.
+function sprintControl(requirement) {
+  const box = el("div", null, "filters small");
+  if (requirement.sprint) {
+    const go = el("button", "In sprint: " + requirement.sprint.name, "link");
+    go.type = "button";
+    go.addEventListener("click", () => selectSprint(requirement.sprint.id).catch(showError));
+    box.append(go, el("span", STATUS_LABELS[requirement.sprint.state], "badge"));
+    return box;
+  }
+  if (openSprints.length === 0) return box;
+  const choose = el("select");
+  choose.setAttribute("aria-label", "Sprint for requirement " + requirement.id);
+  for (const sprint of openSprints) choose.append(new Option(sprint.name, String(sprint.id)));
+  const addButton = el("button", "Add to sprint");
+  addButton.type = "button";
+  addButton.addEventListener("click", async () => {
+    try {
+      showError(null);
+      const sprintId = Number(choose.value);
+      await api(["sprints", sprintId, "requirements"], { method: "POST", body: { requirement_id: requirement.id } });
+      await Promise.all([loadRequirements(true), loadSprints(true)]);
+      if (currentSprint && currentSprint.id === sprintId) await loadBoard(sprintId);
+    } catch (error) { showError(error); }
+  });
+  box.append(choose, addButton);
+  return box;
+}
+
+// --- Board --------------------------------------------------------------------------
+// Columns are the requirement statuses. An open sprint's board is live: cards move when
+// results change. A closed sprint's board shows the status at close.
+
+async function selectSprint(sprintId) {
+  showError(null);
+  await loadBoard(sprintId);
+  $("board-panel").hidden = false;
+}
+
+async function loadBoard(sprintId) {
+  const board = await api(["sprints", sprintId, "board"]);
+  const sprint = board.sprint;
+  currentSprint = sprint;
+  $("board-title").textContent = sprint.name;
+  $("board-state").textContent = STATUS_LABELS[sprint.state];
+  $("board-goal").textContent = sprint.goal || "";
+  $("board-summary").textContent = sprint.summary.total + " requirements: " + summaryText(sprint.summary);
+  $("board-live").textContent = sprint.state === "closed"
+    ? "Closed: the board shows each requirement's status when the sprint closed."
+    : "Live: cards move when test results change (refreshes every 15 s).";
+  $("sprint-start").hidden = sprint.state !== "planned";
+  $("sprint-close").hidden = sprint.state === "closed";
+  $("sprint-close").textContent = sprint.state === "planned" ? "Cancel sprint" : "Close sprint";
+  for (const column of ["waiting_for_tests", "failed", "verified"]) {
+    const list = $("board-" + column);
+    list.replaceChildren();
+    $("count-" + column).textContent = String(board.columns[column].length);
+    for (const card of board.columns[column]) list.append(boardCard(card, sprint));
+  }
+}
+
+function boardCard(card, sprint) {
+  const li = el("li", null, "card");
+  const row = el("div", null, "row");
+  row.append(el("span", "#" + card.id, "muted small"), el("strong", card.title, "grow"));
+  li.append(row);
+  const facts = el("div", null, "row small");
+  if (card.epic_title) facts.append(el("span", card.epic_title, "badge " + (card.epic_priority || "")));
+  const t = card.tests;
+  facts.append(el("span", t.linked + " tests: " + t.passed + "✓ " + t.failed + "✗ " + t.not_run + "·", "muted"));
+  if (sprint.state === "closed" && card.live_status !== card.status) {
+    facts.append(el("span", "now: " + STATUS_LABELS[card.live_status], "badge status-" + card.live_status));
+  }
+  li.append(facts);
+  if (sprint.state !== "closed") {
+    const remove = el("button", "Remove");
+    remove.type = "button";
+    remove.addEventListener("click", async () => {
+      try {
+        await api(["sprints", sprint.id, "requirements", card.id, "remove"], { method: "POST" });
+        await Promise.all([loadBoard(sprint.id), loadRequirements(true), loadSprints(true)]);
+      } catch (error) { showError(error); }
+    });
+    li.append(remove);
+  }
+  return li;
+}
+
+for (const action of ["start", "close"]) {
+  $("sprint-" + action).addEventListener("click", async () => {
+    try {
+      showError(null);
+      await api(["sprints", currentSprint.id, action], { method: "POST" });
+      await refreshOpenSprints();
+      await Promise.all([loadBoard(currentSprint.id), loadSprints(true), loadRequirements(true)]);
+    } catch (error) { showError(error); }
+  });
+}
+
+// Live board: reload while it is open and the tab is visible, so results QA records
+// elsewhere show up. Closed boards do not change, so they are not reloaded.
+setInterval(() => {
+  if (currentSprint && currentSprint.state !== "closed" && !$("board-panel").hidden
+      && document.visibilityState === "visible") {
+    loadBoard(currentSprint.id).catch(showError);
+    loadSprints(true).catch(showError);
+  }
+}, BOARD_REFRESH_MS);
 
 loadProjects(true).catch(showError);
 </script>

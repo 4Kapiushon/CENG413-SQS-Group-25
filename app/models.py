@@ -1,17 +1,22 @@
-"""Tracker tables (phases 2 and 3). Must match the migrations exactly; a test compares them.
+"""Tracker tables (phases 2 to 4). Must match the migrations exactly; a test compares them.
 
 No hard deletes before login exists (docs/DECISIONS.md, ADR-002): projects, epics
 and test cases are archived (archived_at set), requirements and runs are never
 deleted, so the foreign keys do not cascade. The narrow exceptions (ADR-003): a test
-case's steps are replaced as a list, and a test case can be unlinked from a requirement.
+case's steps are replaced as a list, and a test case can be unlinked from a requirement;
+a requirement can be removed from an open sprint (ADR-004).
 
-No status is stored anywhere: it is computed when read (app/status.py).
+No live status is stored anywhere: it is computed when read (app/status.py). A sprint's
+state is the PM's decision, so it is stored; status_at_close is a historical snapshot.
 """
 from datetime import datetime
+
+from datetime import date
 
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
@@ -28,6 +33,8 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 PRIORITIES = ("low", "medium", "high", "critical")
 STEP_RESULTS = ("passed", "failed", "not_run")
+SPRINT_STATES = ("planned", "active", "closed")
+MAX_SPRINT_REQUIREMENTS = 200
 TITLE_MAX = 200
 TESTER_NAME_MAX = 100
 
@@ -212,3 +219,68 @@ class TestStepResult(TimestampMixin, Base):
     expected_result: Mapped[str] = mapped_column(Text)
     result: Mapped[str] = mapped_column(String(10), default="not_run", server_default="not_run")
     actual_result: Mapped[str | None] = mapped_column(Text)
+
+
+class Sprint(TimestampMixin, Base):
+    """planned -> active -> closed (close from planned cancels); no reopen (ADR-004)."""
+
+    __tablename__ = "sprints"
+    __table_args__ = (
+        UniqueConstraint("project_id", "id", name="uq_sprints_project_id_id"),
+        CheckConstraint("state IN ('planned', 'active', 'closed')", name="ck_sprints_state"),
+        CheckConstraint("end_date >= start_date", name="ck_sprints_dates"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    project_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("projects.id", name="fk_sprints_project_id")
+    )
+    name: Mapped[str] = mapped_column(String(TITLE_MAX))
+    goal: Mapped[str | None] = mapped_column(Text)
+    start_date: Mapped[date | None] = mapped_column(Date)
+    end_date: Mapped[date | None] = mapped_column(Date)
+    state: Mapped[str] = mapped_column(String(10), default="planned", server_default="planned")
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+# Sprint names are unique per project regardless of case.
+Index("uq_sprints_project_name_lower", Sprint.project_id, func.lower(Sprint.name), unique=True)
+# At most one active sprint per project, enforced by the database.
+Index(
+    "uq_sprints_one_active_per_project",
+    Sprint.project_id,
+    unique=True,
+    postgresql_where=Sprint.state == "active",
+)
+
+
+class SprintRequirement(Base):
+    """A requirement planned in a sprint. Both must be in the same project (composite FKs)."""
+
+    __tablename__ = "sprint_requirements"
+    __table_args__ = (
+        PrimaryKeyConstraint("sprint_id", "requirement_id", name="pk_sprint_requirements"),
+        ForeignKeyConstraint(
+            ["project_id", "sprint_id"],
+            ["sprints.project_id", "sprints.id"],
+            name="fk_sprint_requirements_sprint",
+        ),
+        ForeignKeyConstraint(
+            ["project_id", "requirement_id"],
+            ["requirements.project_id", "requirements.id"],
+            name="fk_sprint_requirements_requirement",
+        ),
+        CheckConstraint(
+            "status_at_close IN ('waiting_for_tests', 'failed', 'verified')",
+            name="ck_sprint_requirements_status_at_close",
+        ),
+        Index("ix_sprint_requirements_requirement_id", "requirement_id"),
+    )
+
+    project_id: Mapped[int] = mapped_column(BigInteger)
+    sprint_id: Mapped[int] = mapped_column(BigInteger)
+    requirement_id: Mapped[int] = mapped_column(BigInteger)
+    added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # The requirement's status when the sprint closed: the closed board shows this (ADR-004).
+    status_at_close: Mapped[str | None] = mapped_column(String(20))

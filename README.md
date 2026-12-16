@@ -13,8 +13,8 @@ CENG413 term project: a tracker for requirements, sprints and tests, built with
 Python (FastAPI) and deployed on VibeHub. The current release is the skeleton
 (health probes, landing page, `/api/info`, API docs pages) plus the database
 layer and migrations (phase 1), projects, epics and requirements (phase 2), and
-test cases, runs and the derived status (phase 3), with a page at `/tracker`; sprints
-and the board follow in the phases in
+test cases, runs and the derived status (phase 3), and sprints with the live board
+(phase 4), with a page at `/tracker`; optional login and roles follow in the phases in
 [`docs/DECISIONS.md`](docs/DECISIONS.md).
 
 Feature list: [`docs/FEATURES.md`](docs/FEATURES.md). Notes for AI agents: [`AGENTS.md`](AGENTS.md).
@@ -53,6 +53,11 @@ Demo data only: there is no login yet.
 | `GET` / `POST /api/test-cases/{id}/requirements`, `POST …/requirements/{rid}/unlink` | linked requirements, link, unlink |
 | `POST` / `GET /api/test-cases/{id}/runs` | start a run (copies the steps), run history newest first |
 | `GET /api/runs/{id}`, `PATCH /api/runs/{id}/steps/{position}` | a run with its results; set a step's result |
+| `POST` / `GET /api/projects/{id}/sprints` (`?state=`) | create, list (each with its live summary) |
+| `GET` / `PATCH /api/sprints/{id}`, `POST …/start`, `POST …/close` | read, edit, start, close (planned → active → closed) |
+| `POST /api/sprints/{id}/requirements`, `POST …/requirements/{rid}/remove` | put a requirement in the sprint, remove it |
+| `GET /api/sprints/{id}/board` | columns Waiting for tests, Failed, Verified; live while open, frozen at close |
+| `GET /api/projects/{id}/requirements?sprint_id=` | requirements in a sprint; every requirement shows its open sprint |
 
 - Lists: `?limit=` (default 50, max 200) and `?after=<last id>`; responses are
   `{"items": [...], "next_after": <id or null>}`. Archived items only with `?include_archived=true`.
@@ -63,6 +68,9 @@ Demo data only: there is no login yet.
 - Status is never stored. Every requirement and test case response carries the status
   computed from the latest runs, using the slide 6 rules in `app/status.py` (ADR-003).
   Only the latest run of a test case takes results.
+- Sprints (ADR-004): one active sprint per project; a requirement is in at most one open
+  sprint; a closed sprint cannot change and its board shows each requirement's status
+  at close.
 
 ## Run locally
 

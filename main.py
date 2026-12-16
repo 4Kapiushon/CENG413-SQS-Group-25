@@ -21,7 +21,7 @@ from fastapi import FastAPI, Response
 from fastapi.responses import FileResponse, HTMLResponse
 from starlette.datastructures import MutableHeaders
 
-from app import api, api_testcases, db
+from app import api, api_sprints, api_testcases, db
 
 logger = logging.getLogger("app")
 
@@ -158,7 +158,7 @@ def index() -> str:
         "<title>Tracker</title></head><body>"
         "<h1>Requirements, sprints and tests tracker</h1>"
         "<p>CENG413 term project - SQS Group 25.</p>"
-        "<p><a href='/tracker'>Open the tracker</a> (projects, epics, requirements, test cases and runs)</p>"
+        "<p><a href='/tracker'>Open the tracker</a> (projects, epics, requirements, test cases, runs, sprints and the board)</p>"
         "</body></html>"
     )
 
@@ -174,6 +174,7 @@ def tracker_page() -> FileResponse:
 
 app.include_router(api.router)
 app.include_router(api_testcases.router)
+app.include_router(api_sprints.router)
 
 
 @app.get("/api/info")

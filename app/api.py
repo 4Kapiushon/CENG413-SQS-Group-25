@@ -18,7 +18,15 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import db
-from app.models import Epic, Project, Requirement, TestCase, TestCaseRequirement
+from app.models import (
+    Epic,
+    Project,
+    Requirement,
+    Sprint,
+    SprintRequirement,
+    TestCase,
+    TestCaseRequirement,
+)
 from app.status import RequirementStatus, requirements_with_status
 from app.schemas import (
     EpicCreate,
@@ -50,6 +58,10 @@ CONSTRAINT_ERRORS = {
     "fk_requirements_epic": (422, "The epic does not exist in this project."),
     "fk_test_case_requirements_requirement": (422, "The requirement does not exist in this project."),
     "pk_test_case_requirements": (409, "The test case is already linked to this requirement."),
+    "uq_sprints_project_name_lower": (409, "A sprint with this name already exists in the project."),
+    "uq_sprints_one_active_per_project": (409, "The project already has an active sprint; close it first."),
+    "ck_sprints_dates": (422, "end_date must not be before start_date."),
+    "fk_sprint_requirements_requirement": (422, "The requirement does not exist in this project."),
 }
 
 
@@ -241,8 +253,25 @@ def unarchive_epic(epic_id: int, session: SessionDep):
 # --- Requirements -------------------------------------------------------------
 
 def requirement_query(status: str | None = None) -> Select:
-    """Requirements with their derived status and test counts (one query)."""
-    return requirements_with_status(Requirement, status)
+    """Requirements with their derived status, test counts and open sprint (one query)."""
+
+    def open_sprint(column):
+        # A requirement is in at most one planned or active sprint (ADR-004).
+        return (
+            select(column)
+            .join(SprintRequirement, SprintRequirement.sprint_id == Sprint.id)
+            .where(SprintRequirement.requirement_id == Requirement.id, Sprint.state != "closed")
+            .order_by(Sprint.id)
+            .limit(1)
+            .correlate(Requirement)
+            .scalar_subquery()
+        )
+
+    return requirements_with_status(Requirement, status).add_columns(
+        open_sprint(Sprint.id).label("sprint_id"),
+        open_sprint(Sprint.name).label("sprint_name"),
+        open_sprint(Sprint.state).label("sprint_state"),
+    )
 
 
 def requirement_out(row) -> dict:
@@ -250,6 +279,9 @@ def requirement_out(row) -> dict:
         **columns_of(row.Requirement),
         "status": row.status,
         "tests": {name: row._mapping[name] for name in ("linked", "passed", "failed", "not_run")},
+        "sprint": None if row.sprint_id is None else {
+            "id": row.sprint_id, "name": row.sprint_name, "state": row.sprint_state,
+        },
     }
 
 
@@ -283,11 +315,18 @@ def list_requirements(
     status: Annotated[
         RequirementStatus | None, Query(description="Only requirements with this derived status.")
     ] = None,
+    sprint_id: Annotated[int | None, Query(gt=0, description="Only requirements in this sprint.")] = None,
 ):
     _get_or_404(session, Project, project_id, "Project")
     stmt = requirement_query(status).where(Requirement.project_id == project_id)
     if epic_id is not None:
         stmt = stmt.where(Requirement.epic_id == epic_id)
+    if sprint_id is not None:
+        stmt = stmt.where(
+            Requirement.id.in_(
+                select(SprintRequirement.requirement_id).where(SprintRequirement.sprint_id == sprint_id)
+            )
+        )
     return _page_rows(session, stmt, Requirement.id, limit, after, requirement_out)
 
 

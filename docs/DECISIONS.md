@@ -4,6 +4,8 @@ Lasting decisions, newest first. Supersede an entry instead of stacking a new on
 
 ## Source: course slides (quoted as given by the team)
 
+- Slide 3, Manager / PM: "Creates the project. Enters the main requirements (epics).
+  Opens sprints and puts requirements in them."
 - Slide 3, QA analyst: "Writes test cases linked to requirements. Adds test steps. Runs
   tests and sets results, with evidence if needed."
 - Slide 4: "Traceability: epic → requirement → test case → step → result. Live status:
@@ -15,6 +17,49 @@ Lasting decisions, newest first. Supersede an entry instead of stacking a new on
   passed. All tests of a requirement passed → requirement verified. Any test of a
   requirement failed → requirement failed. Some tests have not run yet → requirement
   waiting for tests. These rules are your best unit tests."
+- Slide 9, plan: "Week 1: Base and publish — App live on VibeHub, pipeline skeleton,
+  project / requirement / test case screens. Week 2: Core flow — Sprints, test execution,
+  derived status, tests green in the pipeline. Week 3: Board, polish, bonus — Live board,
+  security checks, README, AI log, demo ready." Demo: "Create a project, write a
+  requirement and a test, put it in a sprint, run the test, fail one step, show the
+  board change."
+
+## ADR-004 Sprints and the live board (phase 4) (2026-12-15, accepted)
+
+### Context
+Slides 3, 5 and 9 (above): the PM opens sprints and puts requirements in them; sprint
+states; a live board whose cards move when QA sets results; slide 4: the sprint shows it
+right away. ADR-001: board columns are the requirement statuses.
+
+### Decision
+- **Tables (revision 0004):** `sprints` (name unique per project regardless of case,
+  optional goal and dates with end not before start, `state`, `started_at`, `closed_at`)
+  and `sprint_requirements` (composite foreign keys keep sprint and requirement in one
+  project; `status_at_close`).
+- **States:** planned → active → closed. Closing a planned sprint cancels it. No reopen.
+  At most one active sprint per project (a partial unique index in the database). The
+  state is stored because it is the PM's decision, not a derived status.
+- **Membership:** a requirement is in at most one planned or active sprint; when a sprint
+  closes its requirements stay in its history and are not carried over automatically.
+  At most 200 requirements per sprint. A closed sprint cannot change. Removing a
+  requirement from an open sprint deletes the link row: the same narrow exception to
+  ADR-002 as unlinking a test case.
+- **Board:** columns Waiting for tests, Failed, Verified, from the slide 6 rules. A planned
+  or active sprint's board is always live (computed on every read). A closed sprint's
+  board is frozen: closing copies each requirement's status into `status_at_close` in the
+  same transaction; it is a historical snapshot, like a run's copied step text.
+- **Sprint summary** (slide 4): every sprint response carries counts per column, live
+  while open and as at close once closed, so the list shows them next to the name.
+- **Live in the browser:** the page reloads the board after the user's own actions and
+  every 15 s while the board is open and the tab is visible. No server push: that would
+  need shared pub/sub across replicas.
+- **Roles:** with no login before phase 5, anyone can create, start and close sprints;
+  "the PM opens sprints" is enforced with roles in phase 5.
+
+### Consequences
+- The slide 9 demo is an integration test that walks the API end to end.
+- The board is one query of at most 200 cards; polling costs one such query per open
+  board every 15 s.
 
 ## ADR-003 Test cases, runs and derived status (phase 3) (2026-12-15, accepted)
 

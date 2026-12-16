@@ -11,6 +11,8 @@ Our answers (DECISIONS.md):
   - Failed wins: a requirement with any failed test is failed, even if others have not run.
   - A requirement with no linked tests -> waiting for tests.
   - Archived test cases do not count towards a requirement (ADR-003).
+  - Board (ADR-001, ADR-004): one column per requirement status. A planned or active
+    sprint's board is live; a closed sprint's board shows the status at close.
 
 The rules are written twice, side by side: as plain Python (the specification; the
 unit tests check every rule against it) and as SQL expressions (what the API runs, so
@@ -60,6 +62,22 @@ def requirement_status(test_statuses: Iterable[str]) -> RequirementStatus:
     if statuses and all(s == PASSED for s in statuses):
         return VERIFIED                    # all tests passed -> requirement verified
     return WAITING                         # some not run yet, or no tests linked
+
+
+def board_status(sprint_state: str, live_status: str, status_at_close: str | None) -> str:
+    """The board column of a requirement in a sprint."""
+    return status_at_close if sprint_state == "closed" else live_status
+
+
+def sprint_summary(board_statuses: Iterable[str]) -> dict[str, int]:
+    """Counts per board column, shown next to the sprint's name (slide 4)."""
+    statuses = list(board_statuses)
+    return {
+        "total": len(statuses),
+        WAITING: statuses.count(WAITING),
+        FAILED: statuses.count(FAILED),
+        VERIFIED: statuses.count(VERIFIED),
+    }
 
 
 test_status.__test__ = False  # a rule, not a pytest test
@@ -146,3 +164,7 @@ def requirements_with_status(requirement, status: str | None = None) -> Select:
 
 
 test_status_sql.__test__ = False
+
+
+def board_status_sql(sprint_state, live_status, status_at_close) -> ColumnElement[str]:
+    return case((sprint_state == "closed", status_at_close), else_=live_status)

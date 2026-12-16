@@ -365,6 +365,7 @@ for (const formId of ["epic-form", "requirement-form", "project-form"]) {
   form.elements.epic_id = form.elements[1];
 }
 const document = {
+  visibilityState: "visible",
   getElementById: byId,
   createElement: makeNode,
   querySelectorAll: () => [],
@@ -386,15 +387,22 @@ async function fetch(url, init) {
     id, name: "P", title: "T", priority: "high", archived_at: null, epic_id: null,
     status: "failed", tests, step_count: 1, created_at: "2026-12-15T00:00:00Z",
     passed: 0, failed: 1, not_run: 0, tester_name: "QA",
+    sprint: null, state: "active", summary: { total: 1, waiting_for_tests: 0, failed: 1, verified: 0 },
   });
   const listIds = [
     [/\/epics$/, scenario.epic_id], [/\/requirements$/, scenario.requirement_id],
-    [/\/test-cases$/, scenario.test_case_id], [/\/runs$/, scenario.run_id], [/.*/, scenario.project_id],
+    [/\/test-cases$/, scenario.test_case_id], [/\/runs$/, scenario.run_id],
+    [/\/sprints$/, scenario.sprint_id], [/.*/, scenario.project_id],
   ];
   const step = { position: 1, action: "a", expected_result: "b" };
   let body = { items: [listItem(listIds.find(([re]) => re.test(path))[1])], next_after: null };
   if (/^\/api\/projects\/\d+$/.test(path)) body = { id: scenario.project_id, name: "P", archived_at: null };
   if (/^\/api\/test-cases\/\d+$/.test(path)) body = { ...listItem(scenario.test_case_id), steps: [step] };
+  if (/^\/api\/sprints\/\d+\/board$/.test(path)) {
+    const card = { ...listItem(scenario.requirement_id), status: "failed", live_status: "failed",
+                   epic_title: "E", epic_priority: "high" };
+    body = { sprint: listItem(scenario.sprint_id), columns: { waiting_for_tests: [], failed: [card], verified: [] } };
+  }
   if (/^\/api\/runs\/\d+$/.test(path)) {
     body = { ...listItem(scenario.run_id), is_latest: true, results: [{ ...step, result: "failed", actual_result: null }] };
   }
@@ -407,11 +415,15 @@ const fire = async (id, type) => { for (const fn of byId(id).listeners[type] || 
 (async () => {
   const html = fs.readFileSync(pagePath, "utf8");
   const script = html.slice(html.indexOf("<script>") + 8, html.indexOf("</script>"));
-  const context = vm.createContext({ document, window, fetch, Option, URL, URLSearchParams, setTimeout, console });
+  const context = vm.createContext({
+    document, window, fetch, Option, URL, URLSearchParams, setTimeout, console,
+    setInterval: () => 0,  // the live-board timer is not run here
+  });
   vm.runInContext(script, context);
   await settle();
-  // What a user does: open a project, then use each filter.
-  await context.selectProject(scenario.project_id).catch(() => {});
+  // What a user does: open a project, then use each filter. Errors go where the page
+  // sends them (every caller in the page uses .catch(showError)).
+  await context.selectProject(scenario.project_id).catch(context.showError);
   await settle();
   byId("epics-priority").value = "high"; await fire("epics-priority", "change");
   byId("epics-archived").checked = true; await fire("epics-archived", "change");
@@ -421,9 +433,11 @@ const fire = async (id, type) => { for (const fn of byId(id).listeners[type] || 
   byId("testcases-status").value = "failed"; await fire("testcases-status", "change");
   byId("testcases-archived").checked = true; await fire("testcases-archived", "change");
   // A requirement's "linked tests", then a test case with its links, runs and one run.
-  await context.showLinkedTests(scenario.requirement_id, makeNode("ul")).catch(() => {});
-  await context.selectTestCase(scenario.test_case_id).catch(() => {});
-  await context.openRun(scenario.run_id).catch(() => {});
+  await context.showLinkedTests(scenario.requirement_id, makeNode("ul")).catch(context.showError);
+  await context.selectTestCase(scenario.test_case_id).catch(context.showError);
+  await context.openRun(scenario.run_id).catch(context.showError);
+  byId("sprints-state").value = "active"; await fire("sprints-state", "change");
+  await context.selectSprint(scenario.sprint_id).catch(context.showError);
   await settle();
   process.stdout.write(JSON.stringify({
     requested,
@@ -438,7 +452,7 @@ def run_page(tmp_path, **scenario):
     harness = tmp_path / "harness.js"
     harness.write_text(PAGE_HARNESS, encoding="utf-8")
     scenario = {"project_id": 1, "epic_id": 1, "requirement_id": 1, "test_case_id": 1, "run_id": 1,
-                **scenario}
+                "sprint_id": 1, **scenario}
     result = subprocess.run(
         ["node", str(harness), str(TRACKER_PAGE.resolve()), json.dumps(scenario)],
         capture_output=True, text=True, timeout=30, check=True,
@@ -449,7 +463,9 @@ def run_page(tmp_path, **scenario):
 ALLOWED_QUERY = {
     re.compile(r"^/api/projects$"): {"include_archived", "limit", "after"},
     re.compile(r"^/api/projects/\d+/epics$"): {"include_archived", "priority", "limit", "after"},
-    re.compile(r"^/api/projects/\d+/requirements$"): {"epic_id", "status", "limit", "after"},
+    re.compile(r"^/api/projects/\d+/requirements$"): {"epic_id", "status", "sprint_id", "limit", "after"},
+    re.compile(r"^/api/projects/\d+/sprints$"): {"state", "limit", "after"},
+    re.compile(r"^/api/sprints/\d+/board$"): set(),
     re.compile(r"^/api/projects/\d+/test-cases$"): {"status", "include_archived", "requirement_id", "limit", "after"},
     re.compile(r"^/api/projects/\d+$"): set(),
     re.compile(r"^/api/requirements/\d+/test-cases$"): {"limit", "after"},
@@ -462,14 +478,15 @@ ALLOWED_QUERY = {
 
 @needs_node
 def test_every_page_request_url_is_well_formed(tmp_path):
-    page = run_page(tmp_path, project_id=7, epic_id=3, requirement_id=4, test_case_id=5, run_id=6)
+    page = run_page(tmp_path, project_id=7, epic_id=3, requirement_id=4, test_case_id=5, run_id=6, sprint_id=8)
     urls = [r["url"] for r in page["requested"]]
     assert any("/epics" in u and "include_archived=true" in u and "limit=200" in u for u in urls)
     assert any("/requirements" in u and "epic_id=3" in u for u in urls)
     assert any("/requirements" in u and "status=failed" in u for u in urls)
     assert any("/test-cases" in u and "status=failed" in u and "include_archived=true" in u for u in urls)
+    assert any("/sprints" in u and "state=active" in u for u in urls)
     for path in ["/api/requirements/4/test-cases", "/api/test-cases/5", "/api/test-cases/5/requirements",
-                 "/api/test-cases/5/runs", "/api/runs/6"]:
+                 "/api/test-cases/5/runs", "/api/runs/6", "/api/sprints/8/board"]:
         assert any(urlsplit(u).path == path for u in urls), path
     for url in urls:
         assert url.count("?") <= 1, url
@@ -491,9 +508,9 @@ def test_page_shows_api_errors(tmp_path):
 
 @needs_node
 def test_error_stays_visible_until_the_next_action(tmp_path):
-    page = run_page(tmp_path, fail="/runs")  # the last thing the harness does is open a run
+    page = run_page(tmp_path, fail="/board")  # the last thing the harness does is open a board
     assert page["error"]["hidden"] is False
-    assert "/runs" in page["error"]["text"]
+    assert "/board" in page["error"]["text"]
 
 
 @needs_node
@@ -507,8 +524,10 @@ def test_the_real_api_accepts_every_url_the_page_requests(api, tmp_path):
     }).json()
     api.post(f"/api/test-cases/{test_case['id']}/requirements", json={"requirement_id": requirement["id"]})
     run = api.post(f"/api/test-cases/{test_case['id']}/runs", json={}).json()
+    sprint = api.post(f"/api/projects/{project['id']}/sprints", json={"name": "Sprint 1"}).json()
+    api.post(f"/api/sprints/{sprint['id']}/requirements", json={"requirement_id": requirement["id"]})
     page = run_page(tmp_path, project_id=project["id"], epic_id=epic["id"], requirement_id=requirement["id"],
-                    test_case_id=test_case["id"], run_id=run["id"])
+                    test_case_id=test_case["id"], run_id=run["id"], sprint_id=sprint["id"])
     assert len(page["requested"]) >= 15
     for request in page["requested"]:
         assert request["method"] == "GET"

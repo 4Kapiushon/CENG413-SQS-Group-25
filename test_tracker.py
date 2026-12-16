@@ -127,6 +127,8 @@ def test_tracker_page_is_served():
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
     assert 'id="login-form"' in response.text and 'id="register-form"' in response.text
+    assert "<title>SQS Tracker · Group 25</title>" in response.text
+    assert "<h1>SQS Tracker · Group 25</h1>" in response.text
     assert response.headers["X-Frame-Options"] == "DENY"
 
 
@@ -350,7 +352,7 @@ const scenario = JSON.parse(scenarioJson);
 function makeNode(tag) {
   return {
     tag, listeners: {}, children: [], attrs: {}, dataset: {}, elements: [],
-    hidden: false, checked: false, disabled: false, value: "", textContent: "", className: "",
+    hidden: false, checked: false, disabled: false, value: "", textContent: "", className: "", style: {},
     addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
     append(...nodes) { this.children.push(...nodes); },
     replaceChildren(...nodes) { this.children = nodes; },
@@ -366,6 +368,13 @@ let errorText = "";
 Object.defineProperty(byId("error-text"), "textContent", {
   get: () => errorText,
   set: (value) => { errorText = value; if (value) shownErrors.push(value); },
+});
+// Every "Saved." note shown, in order.
+const shownSaved = [];
+let savedText = "";
+Object.defineProperty(byId("saved"), "textContent", {
+  get: () => savedText,
+  set: (value) => { savedText = value; if (value) shownSaved.push(value); },
 });
 for (const formId of ["epic-form", "requirement-form", "project-form"]) {
   const form = byId(formId);
@@ -396,6 +405,12 @@ async function fetch(url, init) {
   if (method !== "GET" && method !== "PATCH" && !/\/(archive|unarchive|copy|runs)$/.test(path)) {
     return { ok: true, status: 204, json: async () => null };
   }
+  if (/^\/api\/projects\/\d+\/overview$/.test(path)) {
+    return { ok: true, status: 200, json: async () => ({
+      requirements: { total: 9, waiting_for_tests: 2, failed: 3, verified: 4 },
+      test_cases: { total: 12, passed: 5, failed: 6, not_run: 1 },
+      active_sprint: { id: scenario.sprint_id, name: scenario.sprint_name || "Sprint 1" } }) };
+  }
   if (scenario.fail && path.includes(scenario.fail)) {
     return { ok: false, status: 422, json: async () => ({ detail: [{ loc: ["query", "limit"], msg: "bad" }] }) };
   }
@@ -422,7 +437,11 @@ async function fetch(url, init) {
   if (/^\/api\/sprints\/\d+\/board$/.test(path)) {
     const card = { ...listItem(scenario.requirement_id), status: "failed", live_status: "failed",
                    epic_title: "E", epic_priority: "high" };
-    body = { sprint: listItem(scenario.sprint_id), columns: { waiting_for_tests: [], failed: [card], verified: [] } };
+    const done = { ...card, status: "verified", live_status: "verified", tests: { linked: 2, passed: 2, failed: 0, not_run: 0 } };
+    const open = { ...card, status: "waiting_for_tests", live_status: "waiting_for_tests",
+                   tests: { linked: 3, passed: 1, failed: 0, not_run: 2 } };
+    body = { sprint: listItem(scenario.sprint_id),
+             columns: { waiting_for_tests: [open], failed: [card], verified: [done] } };
   }
   if (/^\/api\/runs\/\d+\/evidence$/.test(path)) {
     body = { items: [{ id: scenario.evidence_id, run_id: scenario.run_id, position: 1,
@@ -443,7 +462,10 @@ const fire = async (id, type) => { for (const fn of byId(id).listeners[type] || 
   const html = fs.readFileSync(pagePath, "utf8");
   const script = html.slice(html.indexOf("<script>") + 8, html.indexOf("</script>"));
   const context = vm.createContext({
-    document, window, fetch, Option, URL, URLSearchParams, setTimeout, console, Blob,
+    document, window, fetch, Option, URL, URLSearchParams, console, Blob, clearTimeout,
+    // Short timers run (the overview refresh after a change); the "Saved" note's 2.5 s
+    // hide timer does not, so the run does not wait for it.
+    setTimeout: (fn, ms) => (ms >= 1000 ? 0 : setTimeout(fn, ms)),
     setInterval: () => 0,  // the live-board timer is not run here
   });
   vm.runInContext(script, context);
@@ -480,10 +502,31 @@ const fire = async (id, type) => { for (const fn of byId(id).listeners[type] || 
     for (const child of node.children || []) walk(child);
   };
   walk(byId("run-results"));
+  // Every text on the board's cards, column by column.
+  const boardText = {};
+  for (const column of ["waiting_for_tests", "failed", "verified"]) {
+    const texts = [];
+    const collect = (node) => {
+      if (!node || typeof node !== "object") return;
+      if (node.textContent) texts.push(node.textContent);
+      for (const child of node.children || []) collect(child);
+    };
+    collect(byId("board-" + column));
+    boardText[column] = texts;
+  }
   if (scenario.upload) {  // the QA analyst attaches a file, then removes one
     const file = new File([new Uint8Array(scenario.upload)], "shot.png", { type: "text/html" });
     await context.uploadEvidence(scenario.run_id, 1, file).catch(context.showError);
     await context.removeEvidence(scenario.run_id, scenario.evidence_id).catch(context.showError);
+  }
+  if (scenario.delete_requirement) {  // a change that reloads nothing else, then wait for the overview
+    requested.length = 0;
+    await context.api(["requirements", scenario.requirement_id], { method: "DELETE" }).catch(context.showError);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  }
+  if (scenario.archive_only) {  // one change, then wait for the overview to reload
+    await fire("project-archive", "click");
+    await new Promise((resolve) => setTimeout(resolve, 400));
   }
   if (scenario.writes) {  // writes a user can make with one click: archive, then log out
     await fire("project-archive", "click");
@@ -493,8 +536,17 @@ const fire = async (id, type) => { for (const fn of byId(id).listeners[type] || 
     requested,
     error: { hidden: byId("error").hidden, text: byId("error-text").textContent },
     shownErrors,
+    shownSaved,
     loginShown: byId("auth-panel").hidden === false && byId("app").hidden === true,
     runView,
+    tiles: Object.fromEntries(["ov-verified", "ov-total", "ov-req-failed", "ov-req-waiting", "ov-tc-total",
+      "ov-tc-passed", "ov-tc-failed", "ov-tc-not_run", "ov-sprint", "stat-verified", "stat-failed",
+      "stat-waiting", "board-summary", "results-passed", "results-failed", "results-not_run"]
+      .map((id) => [id, byId(id).textContent])),
+    sprintLink: { hidden: byId("ov-sprint").hidden, noneHidden: byId("ov-sprint-none").hidden },
+    bar: Object.fromEntries(["passed", "failed", "not_run"].map((k) => [k, byId("bar-" + k).style.flexGrow])),
+    barHidden: byId("results-bar").hidden,
+    boardText,
   }));
 })().catch((error) => { console.error(error); process.exit(1); });
 """
@@ -507,7 +559,7 @@ def run_page(tmp_path, **scenario):
                 "sprint_id": 1, "evidence_id": 1, "role": "pm", **scenario}
     result = subprocess.run(
         ["node", str(harness), str(TRACKER_PAGE.resolve()), json.dumps(scenario)],
-        capture_output=True, text=True, timeout=30, check=True,
+        capture_output=True, text=True, encoding="utf-8", timeout=30, check=True,
     )
     return json.loads(result.stdout)
 
@@ -520,6 +572,7 @@ ALLOWED_QUERY = {
     re.compile(r"^/api/sprints/\d+/board$"): set(),
     re.compile(r"^/api/projects/\d+/test-cases$"): {"status", "include_archived", "requirement_id", "limit", "after"},
     re.compile(r"^/api/projects/\d+$"): set(),
+    re.compile(r"^/api/projects/\d+/overview$"): set(),
     re.compile(r"^/api/requirements/\d+/test-cases$"): {"limit", "after"},
     re.compile(r"^/api/test-cases/\d+$"): set(),
     re.compile(r"^/api/test-cases/\d+/requirements$"): {"limit", "after"},
@@ -688,3 +741,73 @@ def test_a_file_over_2_mib_is_refused_in_the_banner_before_uploading(tmp_path):
     page = run_page(tmp_path, role="qa", upload=2 * 1024 * 1024 + 1)
     assert not any(r["url"].startswith("/api/runs/1/steps/") for r in page["requested"])
     assert any("at most 2 MiB" in text for text in page["shownErrors"])
+
+
+# --- Overview tiles, sprint tiles and the "Saved" note -------------------------------------
+
+@needs_node
+def test_overview_tiles_show_the_server_counts_through_apiurl(tmp_path):
+    name = '<img src=x onerror="alert(1)">'
+    page = run_page(tmp_path, project_id=7, sprint_id=8, sprint_name=name)
+    assert "/api/projects/7/overview" in [r["url"] for r in page["requested"]]
+    tiles = page["tiles"]
+    assert (tiles["ov-verified"], tiles["ov-total"], tiles["ov-req-failed"], tiles["ov-req-waiting"]) == (
+        "4", "of 9", "3", "2")
+    assert (tiles["ov-tc-total"], tiles["ov-tc-passed"], tiles["ov-tc-failed"], tiles["ov-tc-not_run"]) == (
+        "(12)", "5", "6", "1")
+    assert tiles["ov-sprint"] == name  # the sprint's name is text, never HTML
+    assert page["sprintLink"] == {"hidden": False, "noneHidden": True}
+
+
+@needs_node
+def test_sprint_tiles_and_test_results_bar_come_from_the_board(tmp_path):
+    page = run_page(tmp_path)
+    tiles = page["tiles"]
+    # The board answer has one card per column; its summary says 1 failed of 1.
+    assert (tiles["stat-verified"], tiles["stat-failed"], tiles["stat-waiting"]) == ("0", "1", "0")
+    assert tiles["board-summary"] == "of 1 requirement"
+    # Test counts summed over the three cards: passed 0+2+1, failed 1+0+0, not run 0+0+2.
+    assert page["bar"] == {"passed": "3", "failed": "1", "not_run": "2"}
+    assert (tiles["results-passed"], tiles["results-failed"], tiles["results-not_run"]) == ("3", "1", "2")
+    assert page["barHidden"] is False
+
+
+@needs_node
+def test_reading_and_logging_in_or_out_show_no_saved_note(tmp_path):
+    assert run_page(tmp_path)["shownSaved"] == []  # dozens of GETs
+    page = run_page(tmp_path, writes=True)  # archive (a change), then log out (not one)
+    assert page["shownSaved"] == ["Saved."]
+
+
+@needs_node
+def test_a_change_shows_saved_and_reloads_the_overview_once(tmp_path):
+    page = run_page(tmp_path, archive_only=True)
+    assert page["shownSaved"] == ["Saved."]
+    assert page["shownErrors"] == []
+    # A delete reloads nothing by itself: the overview must still refresh, once.
+    page = run_page(tmp_path, delete_requirement=True)
+    order = [(r["method"], urlsplit(r["url"]).path) for r in page["requested"]]
+    assert order == [("DELETE", "/api/requirements/1"), ("GET", "/api/projects/1/overview")]
+
+
+@needs_node
+def test_deletes_and_removals_say_so(tmp_path):
+    assert run_page(tmp_path, delete_requirement=True)["shownSaved"] == ["Deleted."]
+    page = run_page(tmp_path, role="qa", upload=300)  # attach, then remove a file
+    assert page["shownSaved"] == ["Saved.", "Removed."]
+
+
+@needs_node
+def test_a_failed_change_shows_the_banner_and_no_saved_note(tmp_path):
+    page = run_page(tmp_path, archive_only=True, fail="/archive")
+    assert page["shownSaved"] == []
+    assert any("/archive" in text and "422" in text for text in page["shownErrors"])
+
+
+@needs_node
+def test_board_cards_spell_out_their_test_counts(tmp_path):
+    board = run_page(tmp_path)["boardText"]
+    assert "1 test · 0 passed · 1 failed · 0 not run" in board["failed"]  # singular
+    assert "2 tests · 2 passed · 0 failed · 0 not run" in board["verified"]
+    assert "3 tests · 1 passed · 0 failed · 2 not run" in board["waiting_for_tests"]
+    assert not any(mark in text for texts in board.values() for text in texts for mark in "✓✗")

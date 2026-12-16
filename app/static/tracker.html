@@ -3,30 +3,46 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tracker - CENG413 Group 25</title>
+<title>SQS Tracker · Group 25</title>
 <style>
-  /* A calm work tool in the GitHub family: system font, hairline borders, one blue for
-     actions and selection; red, green and amber only for statuses. Every text/background
-     pair below is at least 4.5:1. */
+  /* Dark dashboard in the GitHub-dark family: system fonts, one tile level (8-10 px corners,
+     1 px border) on a navy-black page, one blue for actions, green/red/amber only for
+     statuses (a dot plus the word). Every text/background pair below is at least 4.5:1;
+     the 2 px focus ring is at least 6.5:1 on every background. */
   :root {
-    --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --canvas: #ffffff; --subtle: #f6f8fa;
-    --accent: #0b5cad; --accent-hover: #094a8c; --accent-tint: #ddf4ff;
-    --err: #b42318; --err-bg: #ffebe9; --ok: #1a7f37; --ok-bg: #dafbe1;
-    --warn: #7d4e00; --warn-bg: #fff8c5;
-    --radius: 6px; --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px;
+    --page: #0d1117; --tile: #161b22; --raise: #1c2128; --hover: #262c36; --line: #30363d;
+    --fg: #e6edf3; --muted: #9198a1; --accent: #6cb6ff; --button: #1f5fae; --button-hover: #2b6cc4;
+    --selected: #132a45; --err: #ff8182; --err-bg: #3c1618; --ok: #56d364; --warn: #e3b341;
+    --radius: 6px; --tile-radius: 10px;
+    --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px;
+    --ease: cubic-bezier(.2, .7, .3, 1);
   }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }  /* role-hidden forms and buttons stay hidden */
-  html { color-scheme: light; }
+  html { color-scheme: dark; scroll-behavior: smooth; }
   body { margin: 0; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-         color: var(--fg); background: var(--subtle); font-variant-numeric: tabular-nums; }
-  ::selection { background: var(--accent-tint); color: var(--fg); }
+         color: var(--fg); background: var(--page); font-variant-numeric: tabular-nums; }
+  ::selection { background: var(--button); color: #fff; }
   h1, h2, h3, h4 { margin: 0; font-weight: 600; line-height: 1.25; }
   h2 { font-size: 20px; }
   h3 { font-size: 16px; }
   h4 { font-size: 14px; }
-  a { color: var(--accent); text-underline-offset: 2px; }
-  a:hover { color: var(--accent-hover); }
+  a { color: var(--accent); text-underline-offset: 2px; transition: color .15s var(--ease); }
+  a:hover { color: var(--fg); }
+
+  /* --- The moving background: two soft glows drifting behind the opaque tiles. Transform
+     only (no layout, no repaint on scroll); still under prefers-reduced-motion. -------- */
+  body::before {
+    content: ""; position: fixed; inset: -30vmax; z-index: -1; pointer-events: none;
+    background:
+      radial-gradient(38vmax 28vmax at 32% 30%, rgba(31, 95, 174, .16), transparent 70%),
+      radial-gradient(34vmax 30vmax at 70% 68%, rgba(38, 140, 150, .09), transparent 70%);
+    animation: drift 48s ease-in-out infinite alternate; will-change: transform;
+  }
+  @keyframes drift {
+    from { transform: translate3d(-4%, -3%, 0) rotate(0deg) scale(1); }
+    to   { transform: translate3d(4%, 3%, 0) rotate(8deg) scale(1.08); }
+  }
 
   /* --- Focus: one visible ring on every control ------------------------------------ */
   a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible,
@@ -34,31 +50,38 @@
     outline: 2px solid var(--accent); outline-offset: 2px;
   }
 
-  /* --- Top bar and info line ---------------------------------------------------------- */
-  .topbar { background: var(--canvas); border-bottom: 1px solid var(--line); }
+  /* --- Top bar, info line, error banner, "Saved" note --------------------------------- */
+  .topbar { background: var(--tile); border-bottom: 1px solid var(--line); }
   .topbar-inner { display: flex; gap: var(--s3); align-items: center; flex-wrap: wrap;
                   padding: var(--s3) var(--s5); }
   .topbar h1 { flex: 1; font-size: 16px; }
   #account { display: flex; gap: var(--s3); align-items: center; }
   #account-name { color: var(--muted); }
   .banner { margin: 0; padding: var(--s2) var(--s5); color: var(--muted); font-size: 12px;
-            border-bottom: 1px solid var(--line); background: var(--canvas); }
-
-  /* --- Error banner: sticky, always visible until dismissed ---------------------------- */
+            border-bottom: 1px solid var(--line); background: var(--tile); }
   #error { position: sticky; top: 0; z-index: 10; display: flex; gap: var(--s3); align-items: baseline;
-           margin: 0; padding: var(--s2) var(--s5); background: var(--err-bg); color: var(--err);
+           margin: 0; padding: var(--s2) var(--s5); background: var(--err-bg); color: var(--fg);
            border-bottom: 1px solid var(--err); }
+  #error strong { color: var(--err); }
   #error-text { flex: 1; overflow-wrap: anywhere; }
+  #saved { position: fixed; right: var(--s4); bottom: var(--s4); z-index: 20; margin: 0;
+           display: flex; gap: var(--s2); align-items: center; padding: var(--s2) var(--s4);
+           background: var(--raise); color: var(--fg); border: 1px solid var(--line);
+           border-radius: var(--radius); box-shadow: 0 8px 24px rgba(1, 4, 9, .6);
+           animation: rise .18s var(--ease); }
+  #saved::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
 
   /* --- Controls ------------------------------------------------------------------------ */
-  button { font: inherit; font-weight: 500; color: var(--fg); background: var(--subtle);
+  button { font: inherit; font-weight: 500; color: var(--fg); background: var(--raise);
            border: 1px solid var(--line); border-radius: var(--radius); padding: 3px 12px;
-           min-height: 30px; cursor: pointer; transition: background-color .15s, border-color .15s; }
-  button:hover { background: #eef1f4; border-color: #c4ccd5; }
-  button:disabled { cursor: not-allowed; color: var(--muted); background: var(--subtle); border-color: var(--line); opacity: .7; }
-  button[type="submit"] { color: #fff; background: var(--accent); border-color: var(--accent); }
-  button[type="submit"]:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
-  button[type="submit"]:disabled { color: #fff; background: var(--accent); }
+           min-height: 30px; cursor: pointer;
+           transition: background-color .15s var(--ease), border-color .15s var(--ease), color .15s var(--ease); }
+  button:hover { background: var(--hover); border-color: #484f58; }
+  button[type="submit"] { color: #fff; background: var(--button); border-color: var(--button); }
+  button[type="submit"]:hover { background: var(--button-hover); border-color: var(--button-hover); }
+  button:disabled, button[type="submit"]:disabled { cursor: not-allowed; color: var(--muted);
+           background: var(--raise); border-color: var(--line); }
   /* Destructive actions: red text (Delete and Remove from the script, Close sprint). */
   button[aria-label^="Delete"], button[aria-label^="Remove"], #sprint-close,
   #members-list button { color: var(--err); }
@@ -66,147 +89,188 @@
   #members-list button:hover { background: var(--err-bg); border-color: var(--err); }
   button.link { background: none; border: 0; padding: 0; min-height: 0; color: var(--accent);
                 font-weight: 500; text-align: left; }
-  button.link:hover { background: none; color: var(--accent-hover); text-decoration: underline; }
+  button.link:hover { background: none; color: var(--fg); text-decoration: underline; }
   button.link[aria-current="true"] { font-weight: 600; color: var(--fg); }
 
   label { display: grid; gap: var(--s1); font-weight: 500; }
-  input, textarea, select { font: inherit; color: var(--fg); background: var(--canvas);
+  input, textarea, select { font: inherit; color: var(--fg); background: var(--page);
                             padding: 4px 8px; min-height: 30px; border: 1px solid var(--line);
-                            border-radius: var(--radius); }
+                            border-radius: var(--radius); transition: border-color .15s var(--ease); }
+  input:hover, textarea:hover, select:hover { border-color: #484f58; }
   input:focus-visible, textarea:focus-visible, select:focus-visible { border-color: var(--accent); }
-  input:disabled, textarea:disabled, select:disabled { background: var(--subtle); color: var(--muted); }
-  input[type="checkbox"] { min-height: 0; accent-color: var(--accent); }
+  input:disabled, textarea:disabled, select:disabled { background: var(--raise); color: var(--muted);
+                                                        cursor: not-allowed; opacity: 1; }
+  input[type="checkbox"] { min-height: 0; accent-color: var(--button); }
   input[type="file"] { border-style: dashed; }
   textarea { min-height: 64px; resize: vertical; }
   ::placeholder { color: var(--muted); opacity: 1; }
+  select { max-width: 100%; }
 
   /* --- Layout: projects on the left, the open project on the right -------------------- */
   main { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: var(--s5);
          padding: var(--s5); max-width: 1440px; margin: 0 auto; align-items: start; }
   .sidebar { position: sticky; top: var(--s4); display: grid; gap: var(--s3); }
-  #project-panel { min-width: 0; display: grid; gap: var(--s4); }
-  #project-detail { display: grid; gap: var(--s4); min-width: 0; }
-  #project-detail > *, .panel > *, .box > * { min-width: 0; }
-  select { max-width: 100%; }
+  #project-panel, #project-detail, #board-panel { min-width: 0; display: grid; gap: var(--s4); }
+  #project-detail > *, .tile > * { min-width: 0; }
 
-  /* A box: header row (title, filters) over a list; GitHub's basic container. */
-  .box, .panel { background: var(--canvas); border: 1px solid var(--line); border-radius: var(--radius); }
-  .box-head { display: flex; gap: var(--s3); align-items: center; flex-wrap: wrap;
-              padding: var(--s2) var(--s4); background: var(--subtle);
-              border-bottom: 1px solid var(--line); border-radius: var(--radius) var(--radius) 0 0;
-              min-height: 44px; }
-  .box-head h2, .box-head h3 { flex: 1; font-size: 14px; }
-  .box > .more, .box > button[id$="-more"] { margin: var(--s2) var(--s4); }
+  /* A tile: the only container level. A header row (title, filters) over its rows. */
+  .tile { background: var(--tile); border: 1px solid var(--line); border-radius: var(--tile-radius);
+          scroll-margin-top: var(--s5); }
+  .tile-head { display: flex; gap: var(--s3); align-items: center; flex-wrap: wrap;
+               padding: var(--s2) var(--s4); min-height: 44px; border-bottom: 1px solid var(--line); }
+  .tile-head h2, .tile-head h3 { flex: 1; font-size: 14px; }
+  .tile > button[id$="-more"] { margin: var(--s2) var(--s4); }
+  .padded { display: grid; gap: var(--s3); padding: var(--s4); }
 
   .filters { display: flex; gap: var(--s3); flex-wrap: wrap; align-items: center; }
-  .filters label { display: flex; gap: var(--s2); align-items: center; font-weight: 400; color: var(--muted); }
-  .filters label { max-width: 100%; min-width: 0; }
+  .filters label { display: flex; gap: var(--s2); align-items: center; font-weight: 400; color: var(--muted);
+                   max-width: 100%; min-width: 0; }
   .filters select { min-width: 0; flex: 1 1 auto; }
 
   ul.items { list-style: none; padding: 0; margin: 0; }
-  ul.items > li { padding: var(--s2) var(--s4); border-top: 1px solid var(--line); }
+  ul.items > li { padding: var(--s2) var(--s4); border-top: 1px solid var(--line);
+                  transition: background-color .15s var(--ease); }
   ul.items > li:first-child { border-top: 0; }
-  ul.items > li:hover { background: var(--subtle); }
+  ul.items > li:hover { background: var(--raise); }
   ul.items > li.muted { color: var(--muted); }
-  #projects-list > li:has(button[aria-current="true"]) { background: var(--accent-tint); }
+  #projects-list > li:has(button[aria-current="true"]) { background: var(--selected); }
   li.load-error { color: var(--err); }
 
   .row { display: flex; gap: var(--s2); align-items: baseline; flex-wrap: wrap; }
   .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .muted { color: var(--muted); }
   .small { font-size: 12px; }
-  .pre { white-space: pre-wrap; margin: var(--s1) 0 0; overflow-wrap: anywhere; }
-  .hint { font-size: 12px; color: var(--muted); margin: var(--s1) 0; }
+  .pre { white-space: pre-wrap; margin: 0; overflow-wrap: anywhere; }
+  .hint { font-size: 12px; color: var(--muted); margin: 0; }
+  p:empty { display: none; }
   .empty { margin: 0; padding: var(--s6); text-align: center; color: var(--muted);
-           background: var(--canvas); border: 1px dashed var(--line); border-radius: var(--radius); }
+           background: var(--tile); border: 1px dashed var(--line); border-radius: var(--tile-radius); }
 
-  /* --- Badges --------------------------------------------------------------------------- */
+  /* --- Badges: outline pills for roles, priorities and states; statuses are a dot ----- */
   .badge { display: inline-block; font-size: 12px; font-weight: 500; line-height: 18px;
            padding: 0 7px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted);
-           background: var(--canvas); white-space: nowrap; }
+           white-space: nowrap; }
   .badge.role { border-color: var(--accent); color: var(--accent); }
-  .badge.critical { border-color: var(--err); color: var(--err); background: var(--err-bg); }
-  .badge.high { border-color: var(--warn); color: var(--warn); background: var(--warn-bg); }
-  .badge.status-failed { border-color: var(--err); color: var(--err); background: var(--err-bg); }
-  .badge.status-passed, .badge.status-verified { border-color: var(--ok); color: var(--ok); background: var(--ok-bg); }
-  .badge.status-not_run, .badge.status-waiting_for_tests { border-color: var(--warn); color: var(--warn); background: var(--warn-bg); }
-  .badge.status-active { border-color: var(--accent); color: var(--accent); background: var(--accent-tint); }
+  .badge.critical { border-color: var(--err); color: var(--err); }
+  .badge.high { border-color: var(--warn); color: var(--warn); }
+  .badge[class*="status-"], .dot { display: inline-flex; align-items: center; gap: 6px; padding: 0;
+           border: 0; border-radius: 0; color: var(--fg); font-weight: 500; }
+  .badge[class*="status-"]::before, .dot::before { content: ""; flex: none; width: 8px; height: 8px;
+           border-radius: 50%; background: var(--muted); }
+  .badge.status-passed::before, .badge.status-verified::before,
+  .dot.passed::before, .dot.verified::before { background: var(--ok); }
+  .badge.status-failed::before, .dot.failed::before { background: var(--err); }
+  .badge.status-not_run::before, .badge.status-waiting_for_tests::before,
+  .dot.not_run::before, .dot.waiting_for_tests::before { background: var(--warn); }
+  .badge.status-active::before { background: var(--accent); }
 
-  /* --- Folded "New ..." forms --------------------------------------------------------- */
+  /* --- Stat tiles: a muted label over a big number; the most important is the biggest -- */
+  .stats { display: grid; gap: var(--s3); grid-template-columns: minmax(0, 2fr) minmax(0, 1.5fr) minmax(0, 1fr); }
+  .stat { display: grid; gap: var(--s1); align-content: start; padding: var(--s4);
+          transition: border-color .15s var(--ease); }
+  .stat:hover { border-color: #484f58; }
+  .stat-label { margin: 0; font-size: 12px; font-weight: 500; color: var(--muted); }
+  .stat-value { margin: 0; font-size: 28px; font-weight: 600; line-height: 1.15; }
+  .stat.hero .stat-value { font-size: 44px; font-weight: 700; letter-spacing: -.02em; }
+  .stat-of { margin-left: var(--s2); font-size: 14px; font-weight: 500; letter-spacing: 0; color: var(--muted); }
+  .stat-sub { margin: 0; display: flex; gap: var(--s3); flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+  .tone-failed { color: var(--err); }
+  .tone-waiting { color: var(--warn); }
+  .tone-passed { color: var(--ok); }
+  .split { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s3); margin-top: var(--s1); }
+  .split .stat-value { font-size: 22px; }
+  .stat .link { font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
+  .sprint-stats { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); }
+  .sprint-stats .wide { grid-column: 1 / -1; }
+
+  /* Test results: one thin bar, widths from the counts (flex-grow set by the script). */
+  .bar { display: flex; height: 8px; margin: var(--s2) 0; border-radius: 999px; overflow: hidden;
+         background: var(--line); }
+  .bar > span { flex: 0 0 0; transition: flex-grow .4s var(--ease); }
+  .bar .passed { background: var(--ok); }
+  .bar .failed { background: var(--err); }
+  .bar .not_run { background: var(--warn); }
+  .legend { display: flex; gap: var(--s4); flex-wrap: wrap; font-size: 12px; }
+  .legend b { font-weight: 600; }
+
+  /* --- Folded forms, criteria and linked tests: smooth open and close ------------------ */
   details { margin: 0; }
-  details summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+  details summary { cursor: pointer; color: var(--muted); font-size: 12px;
+                    transition: color .15s var(--ease); }
+  details summary:hover { color: var(--fg); }
+  details[open] > :not(summary) { animation: unfold .2s var(--ease); }
+  @keyframes unfold { from { opacity: 0; transform: translateY(-4px); } }
+  @supports (interpolate-size: allow-keywords) {
+    :root { interpolate-size: allow-keywords; }
+    details::details-content { height: 0; overflow: clip;
+      transition: height .22s var(--ease), content-visibility .22s allow-discrete; }
+    details[open]::details-content { height: auto; }
+  }
   details.new { border-top: 1px solid var(--line); }
-  .sidebar details.new { border: 1px solid var(--line); border-radius: var(--radius); background: var(--canvas); }
+  .sidebar details.new { border: 1px solid var(--line); border-radius: var(--tile-radius); background: var(--tile); }
   details.new > summary { list-style: none; padding: var(--s2) var(--s4); color: var(--accent);
-                          font-size: 14px; font-weight: 500; border-radius: var(--radius); }
+                          font-size: 14px; font-weight: 500; border-radius: var(--tile-radius); }
   details.new > summary::-webkit-details-marker { display: none; }
   details.new > summary::before { content: "+ "; }
   details.new[open] > summary::before { content: "\2212 "; }
-  details.new > summary:hover { color: var(--accent-hover); text-decoration: underline; }
+  details.new > summary:hover { color: var(--fg); }
   form { display: grid; gap: var(--s3); margin: 0; }
   details.new > form { padding: var(--s2) var(--s4) var(--s4); }
-  form h4 { font-size: 14px; }
 
   /* --- Project header and section links ----------------------------------------------- */
-  .project-head { display: grid; gap: var(--s2); padding: var(--s4); background: var(--canvas);
-                  border: 1px solid var(--line); border-radius: var(--radius); }
+  .project-head { display: grid; gap: var(--s2); padding: var(--s4); }
   .project-head .row { align-items: center; }
-  nav.sections { display: flex; gap: var(--s1); overflow-x: auto; scrollbar-width: thin; margin: var(--s2) calc(-1 * var(--s2)) 0; }
+  nav.sections { display: flex; gap: var(--s1); overflow-x: auto; scrollbar-width: thin;
+                 margin: var(--s2) calc(-1 * var(--s2)) 0; }
   nav.sections a { padding: var(--s1) var(--s2); border-radius: var(--radius); color: var(--fg);
-                   text-decoration: none; white-space: nowrap; font-weight: 500; }
-  nav.sections a:hover { background: var(--subtle); color: var(--fg); }
-  .box, .panel { scroll-margin-top: var(--s5); }
+                   text-decoration: none; white-space: nowrap; font-weight: 500;
+                   transition: background-color .15s var(--ease); }
+  nav.sections a:hover { background: var(--hover); }
 
-  /* --- Test case detail, steps and runs ----------------------------------------------- */
-  .panel { display: grid; gap: var(--s3); padding: var(--s4); }
-  .panel > .row { align-items: center; }
-  .panel > p, #run-detail > p { margin: 0; }
-  .panel > p:empty { display: none; }
-  .panel h3 { font-size: 16px; }
-  .panel h4 { padding-top: var(--s3); border-top: 1px solid var(--line); }
-  .panel ul.items { border: 1px solid var(--line); border-radius: var(--radius); }
-  .panel ul.items:empty { display: none; }
+  /* --- Test case detail, steps and runs: rows inside one tile -------------------------- */
+  .sub { padding-top: var(--s3); border-top: 1px solid var(--line); }
+  .padded > .row { align-items: center; }
+  .padded ul.items { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .padded ul.items > li { padding-left: 0; padding-right: 0; }
+  .padded ul.items > li:hover { background: none; }
+  .padded ul.items:empty { display: none; }
   .steps { display: grid; gap: var(--s2); margin: 0; padding: 0; list-style: none; }
   .step { display: grid; grid-template-columns: 24px 1fr 1fr auto; gap: var(--s2); align-items: start; }
   .step .tools { display: flex; gap: var(--s1); }
   .step .tools button { padding: 3px 8px; }
   #run-form { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; align-items: end; }
   #run-form textarea { min-height: 30px; height: 30px; }
-  #run-detail { display: grid; gap: var(--s2); padding-top: var(--s3); border-top: 1px solid var(--line); }
-  #run-detail h4 { padding-top: 0; border-top: 0; }
-  #run-results { border: 1px solid var(--line); border-radius: var(--radius); }
+  #run-detail { display: grid; gap: var(--s2); }
+  #run-results { border-top: 1px solid var(--line); }
   #run-results:empty { display: none; }
   .result { display: grid; grid-template-columns: 24px 1fr 1fr; gap: var(--s1) var(--s3);
-            padding: var(--s3) var(--s4); border-top: 1px solid var(--line); }
-  .result:first-child { border-top: 0; }
+            padding: var(--s3) 0; border-bottom: 1px solid var(--line); }
   .result .record { grid-column: 2 / 4; display: flex; gap: var(--s2); flex-wrap: wrap; align-items: start; }
   .result .record textarea { flex: 1; min-width: 12rem; min-height: 30px; }
   .result .evidence { grid-column: 2 / 4; display: grid; gap: var(--s2); }
   .result .evidence ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s1); }
-  .result .evidence li { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap;
-                         padding: var(--s1) var(--s2); background: var(--subtle);
-                         border: 1px solid var(--line); border-radius: var(--radius); }
+  .result .evidence li { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; }
   .result .evidence li a { overflow-wrap: anywhere; }
   .result .evidence .record { grid-column: auto; align-items: center; }
 
-  /* --- Sprint board ------------------------------------------------------------------- */
-  .board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s3); }
-  .column { background: var(--subtle); border: 1px solid var(--line); border-radius: var(--radius);
-            min-height: 6rem; }
-  .column h4 { display: flex; justify-content: space-between; gap: var(--s2); padding: var(--s2) var(--s3);
-               border-bottom: 1px solid var(--line); border-radius: var(--radius) var(--radius) 0 0; }
-  .column.waiting_for_tests h4 { background: var(--warn-bg); color: var(--warn); }
-  .column.failed h4 { background: var(--err-bg); color: var(--err); }
-  .column.verified h4 { background: var(--ok-bg); color: var(--ok); }
-  .column ul { list-style: none; margin: 0; padding: var(--s2); display: grid; gap: var(--s2); }
-  .card { display: grid; gap: var(--s1); border: 1px solid var(--line); border-radius: var(--radius);
-          padding: var(--s2) var(--s3); background: var(--canvas); overflow-wrap: anywhere; }
+  /* --- Sprint board: three columns of rows inside one tile ------------------------------ */
+  .board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .column { min-height: 6rem; border-left: 1px solid var(--line); }
+  .column:first-child { border-left: 0; }
+  .column h4 { display: flex; justify-content: space-between; align-items: center; gap: var(--s2);
+               padding: var(--s3) var(--s4); border-bottom: 1px solid var(--line); }
+  .column h4 span[id^="count-"] { color: var(--muted); font-weight: 500; }
+  .column ul { list-style: none; margin: 0; padding: 0; }
+  .card { display: grid; gap: var(--s1); padding: var(--s3) var(--s4); border-bottom: 1px solid var(--line);
+          overflow-wrap: anywhere; transition: background-color .15s var(--ease); }
+  .card:hover { background: var(--raise); }
+  .card > button { justify-self: start; min-height: 24px; padding: 0 8px; font-size: 12px; color: var(--muted); }
 
   /* --- Login ---------------------------------------------------------------------------- */
   #auth-panel { display: flex; gap: var(--s5); justify-content: center; align-items: start;
                 flex-wrap: wrap; padding: var(--s6) var(--s4); }
-  #auth-panel form { width: min(100%, 340px); padding: var(--s5); background: var(--canvas);
-                     border: 1px solid var(--line); border-radius: var(--radius); }
+  #auth-panel form { width: min(100%, 340px); padding: var(--s5); background: var(--tile);
+                     border: 1px solid var(--line); border-radius: var(--tile-radius); }
   #auth-panel form h4 { font-size: 20px; margin-bottom: var(--s1); }
 
   /* --- Narrow screens (phones) -------------------------------------------------------- */
@@ -214,24 +278,37 @@
     .topbar-inner, .banner, #error { padding-left: var(--s4); padding-right: var(--s4); }
     main { grid-template-columns: minmax(0, 1fr); padding: var(--s3); gap: var(--s3); }
     .sidebar { position: static; }
+    .stats, .sprint-stats { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    #overview { grid-template-columns: minmax(0, 1fr); }
+    .stats .hero, .stats .wide { grid-column: 1 / -1; }
+    .row > .grow { flex-basis: 9rem; }  /* names keep their words; controls wrap below */
+    .stat.hero .stat-value { font-size: 36px; }
     .board { grid-template-columns: minmax(0, 1fr); }
+    .column { border-left: 0; border-top: 1px solid var(--line); min-height: 0; }
+    .column:first-child { border-top: 0; }
     .step { grid-template-columns: 24px minmax(0, 1fr); }
     .step > :nth-child(3) { grid-column: 2; }
     .step .tools { grid-column: 2; }
-    .result { grid-template-columns: 24px minmax(0, 1fr); padding: var(--s3); }
+    .result { grid-template-columns: 24px minmax(0, 1fr); }
     .result > :nth-child(3) { grid-column: 2; }
     .result .record, .result .evidence { grid-column: 1 / -1; }
     #run-form { grid-template-columns: minmax(0, 1fr); }
     #auth-panel { padding: var(--s4) var(--s3); }
-    .box-head, ul.items > li, details.new > summary, details.new > form { padding-left: var(--s3); padding-right: var(--s3); }
+    .tile-head, ul.items > li, details.new > summary, details.new > form, .padded, .card,
+    .column h4 { padding-left: var(--s3); padding-right: var(--s3); }
+    .padded ul.items > li { padding-left: 0; padding-right: 0; }
+    #saved { left: var(--s3); right: var(--s3); }
   }
-  @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
 </style>
 </head>
 <body>
 <header class="topbar">
   <div class="topbar-inner">
-    <h1>Requirements, sprints and tests tracker</h1>
+    <h1>SQS Tracker · Group 25</h1>
     <span id="account" hidden>
       <span id="account-name"></span>
       <button type="button" id="logout">Log out</button>
@@ -245,6 +322,7 @@
   <span id="error-text"></span>
   <button type="button" id="error-close">Dismiss</button>
 </div>
+<p id="saved" role="status" aria-live="polite" hidden></p>
 
 <section id="auth-panel" hidden aria-label="Log in">
   <form id="login-form">
@@ -267,8 +345,8 @@
 
 <main id="app" hidden>
   <aside class="sidebar" aria-labelledby="projects-heading">
-    <section class="box">
-      <div class="box-head">
+    <section class="tile">
+      <div class="tile-head">
         <h2 id="projects-heading">Projects</h2>
         <div class="filters">
           <label><input type="checkbox" id="projects-archived"> Show archived</label>
@@ -290,7 +368,7 @@
   <section id="project-panel" aria-live="polite">
     <p class="empty" id="project-empty">Select or create a project.</p>
     <div id="project-detail" hidden>
-      <div class="project-head">
+      <div class="tile project-head">
         <div class="row">
           <h2 class="grow" id="project-name"></h2>
           <span class="badge role" id="project-role"></span>
@@ -306,8 +384,33 @@
         </nav>
       </div>
 
-      <section class="box" id="members-box" aria-labelledby="members-heading">
-        <div class="box-head"><h3 id="members-heading">Members</h3></div>
+      <section class="stats" id="overview" aria-label="Project overview">
+        <div class="tile stat hero">
+          <p class="stat-label"><span class="dot verified">Requirements verified</span></p>
+          <p class="stat-value"><span id="ov-verified">–</span><span class="stat-of" id="ov-total"></span></p>
+          <p class="stat-sub">
+            <span class="tone-failed"><span id="ov-req-failed">–</span> failed</span>
+            <span class="tone-waiting"><span id="ov-req-waiting">–</span> waiting for tests</span>
+          </p>
+        </div>
+        <div class="tile stat">
+          <p class="stat-label">Test cases <span id="ov-tc-total"></span></p>
+          <div class="split">
+            <div><p class="stat-value tone-passed" id="ov-tc-passed">–</p><span class="dot passed small">Passed</span></div>
+            <div><p class="stat-value tone-failed" id="ov-tc-failed">–</p><span class="dot failed small">Failed</span></div>
+            <div><p class="stat-value tone-waiting" id="ov-tc-not_run">–</p><span class="dot not_run small">Not run</span></div>
+          </div>
+        </div>
+        <div class="tile stat">
+          <p class="stat-label">Active sprint</p>
+          <button type="button" class="link" id="ov-sprint" hidden></button>
+          <p class="stat-value muted" id="ov-sprint-none">None</p>
+          <p class="hint" id="ov-sprint-hint" hidden>Opens its board.</p>
+        </div>
+      </section>
+
+      <section class="tile" id="members-box" aria-labelledby="members-heading">
+        <div class="tile-head"><h3 id="members-heading">Members</h3></div>
         <ul class="items" id="members-list"></ul>
         <button type="button" id="members-more" hidden>Load more</button>
         <details class="new" data-roles="pm">
@@ -326,8 +429,8 @@
         </details>
       </section>
 
-      <section class="box" id="epics-box" aria-labelledby="epics-heading">
-        <div class="box-head">
+      <section class="tile" id="epics-box" aria-labelledby="epics-heading">
+        <div class="tile-head">
           <h3 id="epics-heading">Epics</h3>
           <div class="filters">
             <label>Priority
@@ -356,8 +459,8 @@
         </details>
       </section>
 
-      <section class="box" id="requirements-box" aria-labelledby="requirements-heading">
-        <div class="box-head">
+      <section class="tile" id="requirements-box" aria-labelledby="requirements-heading">
+        <div class="tile-head">
           <h3 id="requirements-heading">Requirements</h3>
           <div class="filters">
             <label>Epic <select id="requirements-epic"><option value="">All</option></select></label>
@@ -385,8 +488,8 @@
         </details>
       </section>
 
-      <section class="box" id="testcases-box" aria-labelledby="testcases-heading">
-        <div class="box-head">
+      <section class="tile" id="testcases-box" aria-labelledby="testcases-heading">
+        <div class="tile-head">
           <h3 id="testcases-heading">Test cases</h3>
           <div class="filters">
             <label>Status
@@ -417,7 +520,7 @@
         </details>
       </section>
 
-      <section class="panel" id="testcase-detail" hidden aria-live="polite">
+      <section class="tile padded" id="testcase-detail" hidden aria-live="polite">
         <div class="row">
           <h3 class="grow" id="testcase-title"></h3>
           <span class="badge" id="testcase-status"></span>
@@ -427,14 +530,14 @@
         <p class="pre muted" id="testcase-description"></p>
         <p class="hint" id="testcase-copied"></p>
 
-        <h4>Steps</h4>
+        <h4 class="sub">Steps</h4>
         <ol class="steps" id="edit-steps"></ol>
         <div class="row">
           <button type="button" id="edit-steps-add" data-roles="qa">Add step</button>
           <button type="button" id="edit-steps-save" data-roles="qa">Save steps</button>
         </div>
 
-        <h4>Linked requirements</h4>
+        <h4 class="sub">Linked requirements</h4>
         <ul class="items" id="linked-requirements"></ul>
         <button type="button" id="linked-requirements-more" hidden>Load more</button>
         <div class="filters" data-roles="qa">
@@ -442,7 +545,7 @@
           <button type="button" id="link-requirement-add">Link</button>
         </div>
 
-        <h4>Runs</h4>
+        <h4 class="sub">Runs</h4>
         <form id="run-form" data-roles="qa">
           <label>Tester name <input name="tester_name" maxlength="100"></label>
           <label>Note (build, environment) <textarea name="note" maxlength="5000"></textarea></label>
@@ -451,7 +554,7 @@
         <ul class="items" id="runs-list"></ul>
         <button type="button" id="runs-more" hidden>Load more</button>
 
-        <div id="run-detail" hidden>
+        <div id="run-detail" class="sub" hidden>
           <div class="row">
             <h4 class="grow" id="run-title"></h4>
             <span class="badge" id="run-status"></span>
@@ -461,8 +564,8 @@
         </div>
       </section>
 
-      <section class="box" id="sprints-box" aria-labelledby="sprints-heading">
-        <div class="box-head">
+      <section class="tile" id="sprints-box" aria-labelledby="sprints-heading">
+        <div class="tile-head">
           <h3 id="sprints-heading">Sprints</h3>
           <div class="filters">
             <label>State
@@ -491,20 +594,49 @@
         </details>
       </section>
 
-      <section class="panel" id="board-panel" hidden aria-live="polite">
-        <div class="row">
-          <h3 class="grow" id="board-title"></h3>
-          <span class="badge" id="board-state"></span>
-          <button type="button" id="sprint-start" data-roles="pm">Start sprint</button>
-          <button type="button" id="sprint-close" data-roles="pm">Close sprint</button>
+      <section id="board-panel" hidden aria-live="polite" aria-labelledby="board-title">
+        <div class="tile padded">
+          <div class="row">
+            <h3 class="grow" id="board-title"></h3>
+            <span class="badge" id="board-state"></span>
+            <button type="button" id="sprint-start" data-roles="pm">Start sprint</button>
+            <button type="button" id="sprint-close" data-roles="pm">Close sprint</button>
+          </div>
+          <p class="pre muted" id="board-goal"></p>
+          <p class="hint" id="board-live"></p>
         </div>
-        <p class="pre muted" id="board-goal"></p>
-        <p class="hint" id="board-summary"></p>
-        <p class="hint" id="board-live"></p>
-        <div class="board">
-          <div class="column waiting_for_tests"><h4>Waiting for tests <span id="count-waiting_for_tests"></span></h4><ul id="board-waiting_for_tests"></ul></div>
-          <div class="column failed"><h4>Failed <span id="count-failed"></span></h4><ul id="board-failed"></ul></div>
-          <div class="column verified"><h4>Verified <span id="count-verified"></span></h4><ul id="board-verified"></ul></div>
+        <div class="stats sprint-stats" aria-label="Sprint summary">
+          <div class="tile stat hero">
+            <p class="stat-label"><span class="dot verified">Verified</span></p>
+            <p class="stat-value"><span id="stat-verified">–</span><span class="stat-of" id="board-summary"></span></p>
+          </div>
+          <div class="tile stat">
+            <p class="stat-label"><span class="dot failed">Failed</span></p>
+            <p class="stat-value tone-failed" id="stat-failed">–</p>
+          </div>
+          <div class="tile stat">
+            <p class="stat-label"><span class="dot waiting_for_tests">Waiting for tests</span></p>
+            <p class="stat-value tone-waiting" id="stat-waiting">–</p>
+          </div>
+          <div class="tile stat wide">
+            <p class="stat-label">Test results across the sprint's requirements</p>
+            <div class="bar" id="results-bar" role="img">
+              <span class="passed" id="bar-passed"></span><span class="failed" id="bar-failed"></span><span class="not_run" id="bar-not_run"></span>
+            </div>
+            <p class="hint" id="results-empty" hidden>No linked tests yet.</p>
+            <p class="legend">
+              <span class="dot passed">Passed <b id="results-passed">0</b></span>
+              <span class="dot failed">Failed <b id="results-failed">0</b></span>
+              <span class="dot not_run">Not run <b id="results-not_run">0</b></span>
+            </p>
+          </div>
+        </div>
+        <div class="tile">
+          <div class="board">
+            <div class="column waiting_for_tests"><h4><span class="dot waiting_for_tests">Waiting for tests</span> <span id="count-waiting_for_tests"></span></h4><ul id="board-waiting_for_tests"></ul></div>
+            <div class="column failed"><h4><span class="dot failed">Failed</span> <span id="count-failed"></span></h4><ul id="board-failed"></ul></div>
+            <div class="column verified"><h4><span class="dot verified">Verified</span> <span id="count-verified"></span></h4><ul id="board-verified"></ul></div>
+          </div>
         </div>
       </section>
     </div>
@@ -581,6 +713,21 @@ function showError(error) {
   }
   $("error-text").textContent = error.message || String(error);
   $("error").hidden = false;
+  showSaved(null);  // never "Saved" next to an error
+}
+
+// A short "Saved." note after a change succeeds (api() calls it); it hides itself.
+let savedTimer = 0;
+function showSaved(text) {
+  clearTimeout(savedTimer);
+  $("saved").textContent = text || "";
+  $("saved").hidden = !text;
+  if (text) savedTimer = setTimeout(() => showSaved(null), 2500);
+}
+
+function savedText(method, segments) {
+  if (method === "DELETE") return "Deleted.";
+  return ["remove", "unlink"].includes(segments[segments.length - 1]) ? "Removed." : "Saved.";
 }
 
 $("error-close").addEventListener("click", () => showError(null));
@@ -637,6 +784,10 @@ async function api(segments, { params, method = "GET", body } = {}) {
     const error = new Error(method + " " + url + " failed (" + response.status + "): " + errorDetail(data));
     error.status = response.status;
     throw error;
+  }
+  if (method !== "GET" && segments[0] !== "auth") {
+    showSaved(savedText(method, segments));
+    refreshOverviewSoon();
   }
   return data;
 }
@@ -735,6 +886,50 @@ async function fetchAll(segments, params) {
   return items;
 }
 
+// --- Project overview tiles -------------------------------------------------------
+// Counts from GET /api/projects/{id}/overview, whatever the lists below are filtered to.
+
+const OVERVIEW_NUMBERS = ["ov-verified", "ov-req-failed", "ov-req-waiting", "ov-tc-passed", "ov-tc-failed", "ov-tc-not_run"];
+let overviewSprintId = null;
+let overviewTimer = 0;
+
+async function loadOverview() {
+  if (!me || !currentProject) return;
+  const projectId = currentProject.id;
+  const overview = await api(["projects", projectId, "overview"]);
+  if (!currentProject || currentProject.id !== projectId) return;  // another project opened meanwhile
+  const r = overview.requirements;
+  const t = overview.test_cases;
+  $("ov-verified").textContent = String(r.verified);
+  $("ov-total").textContent = "of " + r.total;
+  $("ov-req-failed").textContent = String(r.failed);
+  $("ov-req-waiting").textContent = String(r.waiting_for_tests);
+  $("ov-tc-total").textContent = "(" + t.total + ")";
+  $("ov-tc-passed").textContent = String(t.passed);
+  $("ov-tc-failed").textContent = String(t.failed);
+  $("ov-tc-not_run").textContent = String(t.not_run);
+  const sprint = overview.active_sprint;
+  overviewSprintId = sprint ? sprint.id : null;
+  $("ov-sprint").textContent = sprint ? sprint.name : "";
+  $("ov-sprint").hidden = !sprint;
+  $("ov-sprint-hint").hidden = !sprint;
+  $("ov-sprint-none").hidden = Boolean(sprint);
+}
+
+// After a change, reload the counts once (several changes in a row make one request).
+function refreshOverviewSoon() {
+  clearTimeout(overviewTimer);
+  overviewTimer = setTimeout(() => loadOverview().catch(showError), 300);
+}
+
+$("ov-sprint").addEventListener("click", async () => {
+  if (overviewSprintId === null) return;
+  try {
+    await selectSprint(overviewSprintId);
+    $("board-panel").scrollIntoView({ block: "start" });
+  } catch (error) { showError(error); }
+});
+
 // --- Projects -----------------------------------------------------------------
 
 const loadProjects = pagedList({
@@ -781,7 +976,9 @@ async function selectProject(projectId) {
   $("board-panel").hidden = true;
   // Each section loads on its own: one failing request must not blank the others.
   await Promise.all([refreshEpicOptions().catch(showError), refreshOpenSprints().catch(showError)]);
+  for (const id of OVERVIEW_NUMBERS) $(id).textContent = "–";
   await Promise.all([
+    loadOverview().catch(showError),
     loadMembers(true).catch(showError),
     loadEpics(true).catch(showError),
     loadRequirements(true).catch(showError),
@@ -1473,19 +1670,41 @@ async function loadBoard(sprintId) {
   $("board-title").textContent = sprint.name;
   $("board-state").textContent = STATUS_LABELS[sprint.state];
   $("board-goal").textContent = sprint.goal || "";
-  $("board-summary").textContent = sprint.summary.total + " requirements: " + summaryText(sprint.summary);
+  const summary = sprint.summary;
+  $("board-summary").textContent = "of " + summary.total + (summary.total === 1 ? " requirement" : " requirements");
+  $("stat-verified").textContent = String(summary.verified);
+  $("stat-failed").textContent = String(summary.failed);
+  $("stat-waiting").textContent = String(summary.waiting_for_tests);
   $("board-live").textContent = sprint.state === "closed"
     ? "Closed: the board shows each requirement's status when the sprint closed."
     : "Live: cards move when test results change (refreshes every 15 s).";
   $("sprint-start").hidden = sprint.state !== "planned" || !can("pm");
   $("sprint-close").hidden = sprint.state === "closed" || !can("pm");
   $("sprint-close").textContent = sprint.state === "planned" ? "Cancel sprint" : "Close sprint";
+  const results = { passed: 0, failed: 0, not_run: 0 };
   for (const column of ["waiting_for_tests", "failed", "verified"]) {
     const list = $("board-" + column);
     list.replaceChildren();
     $("count-" + column).textContent = String(board.columns[column].length);
-    for (const card of board.columns[column]) list.append(boardCard(card, sprint));
+    for (const card of board.columns[column]) {
+      list.append(boardCard(card, sprint));
+      for (const key of Object.keys(results)) results[key] += card.tests[key];
+    }
   }
+  showTestResults(results);
+}
+
+// The thin bar: each part's width is its share of the counts (CSS flex-grow), no maths here.
+function showTestResults(results) {
+  const total = results.passed + results.failed + results.not_run;
+  for (const key of Object.keys(results)) {
+    $("bar-" + key).style.flexGrow = String(results[key]);
+    $("results-" + key).textContent = String(results[key]);
+  }
+  $("results-bar").hidden = total === 0;
+  $("results-empty").hidden = total !== 0;
+  $("results-bar").setAttribute("aria-label",
+    results.passed + " passed, " + results.failed + " failed, " + results.not_run + " not run");
 }
 
 function boardCard(card, sprint) {
@@ -1496,7 +1715,8 @@ function boardCard(card, sprint) {
   const facts = el("div", null, "row small");
   if (card.epic_title) facts.append(el("span", card.epic_title, "badge " + (card.epic_priority || "")));
   const t = card.tests;
-  facts.append(el("span", t.linked + " tests: " + t.passed + "✓ " + t.failed + "✗ " + t.not_run + "·", "muted"));
+  facts.append(el("span", t.linked + (t.linked === 1 ? " test" : " tests") + " · " + t.passed + " passed · "
+    + t.failed + " failed · " + t.not_run + " not run", "muted"));
   if (card.deleted) facts.append(el("span", "deleted since", "badge"));
   if (sprint.state === "closed" && card.live_status !== card.status && !card.deleted) {
     facts.append(el("span", "now: " + STATUS_LABELS[card.live_status], "badge status-" + card.live_status));

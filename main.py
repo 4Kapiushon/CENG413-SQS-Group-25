@@ -160,8 +160,8 @@ def readyz(response: Response) -> dict:
 def index() -> str:
     return (
         "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
-        "<title>Tracker</title></head><body>"
-        "<h1>Requirements, sprints and tests tracker</h1>"
+        "<title>SQS Tracker · Group 25</title></head><body>"
+        "<h1>SQS Tracker · Group 25</h1>"
         "<p>CENG413 term project - SQS Group 25.</p>"
         "<p><a href='/tracker'>Open the tracker</a> (projects, epics, requirements, test cases, runs, sprints and the board)</p>"
         "</body></html>"

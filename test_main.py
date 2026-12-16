@@ -27,6 +27,7 @@ def test_index_page_is_served():
     response = client.get("/")
     assert response.status_code == 200
     assert "tracker" in response.text.lower()
+    assert "<h1>SQS Tracker · Group 25</h1>" in response.text
 
 
 def test_info_reports_linked_components_without_leaking_values(monkeypatch):

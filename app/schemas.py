@@ -337,6 +337,34 @@ class SprintSummary(BaseModel):
     verified: int
 
 
+class RequirementCounts(BaseModel):
+    """A project's requirements (not deleted) per derived status."""
+    total: int
+    waiting_for_tests: int
+    failed: int
+    verified: int
+
+
+class TestCaseCounts(BaseModel):
+    """A project's test cases (not archived) per derived status."""
+    total: int
+    passed: int
+    failed: int
+    not_run: int
+
+
+class ActiveSprint(BaseModel):
+    id: int
+    name: str
+
+
+class ProjectOverview(BaseModel):
+    """Counts for the project's overview tiles: `GET /api/projects/{id}/overview`."""
+    requirements: RequirementCounts
+    test_cases: TestCaseCounts
+    active_sprint: ActiveSprint | None
+
+
 class SprintOut(ResponseModel):
     id: int
     project_id: int

@@ -377,6 +377,7 @@ ENDPOINTS = [
     ("GET", "/api/projects/{project}/members", None, "read"),
     ("GET", "/api/projects/{project}/epics", None, "read"),
     ("GET", "/api/epics/{epic}", None, "read"),
+    ("GET", "/api/projects/{project}/overview", None, "read"),
     ("GET", "/api/projects/{project}/requirements", None, "read"),
     ("GET", "/api/requirements/{requirement}", None, "read"),
     ("GET", "/api/requirements/{requirement}/test-cases", None, "read"),

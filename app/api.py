@@ -31,13 +31,14 @@ from app.models import (
     TestCase,
     TestCaseRequirement,
 )
-from app.status import RequirementStatus, requirements_with_status
+from app.status import RequirementStatus, requirements_with_status, test_status_sql
 from app.schemas import (
     EpicCreate,
     EpicOut,
     EpicUpdate,
     Page,
     Priority,
+    ProjectOverview,
     ProjectCreate,
     ProjectOut,
     ProjectUpdate,
@@ -290,6 +291,40 @@ def archive_epic(epic_id: int, user: CurrentUser, session: SessionDep):
 def unarchive_epic(epic_id: int, user: CurrentUser, session: SessionDep):
     epic = _allowed(session, user, Epic, epic_id, "Epic", "epic.write")
     return _set_archived(session, epic, False)
+
+
+@router.get("/projects/{project_id}/overview", response_model=ProjectOverview)
+def project_overview(project_id: int, user: CurrentUser, session: SessionDep):
+    """Counts for the page's overview tiles, whatever the page's list filters: requirements
+    (deleted ones skipped) and test cases (archived ones skipped) per derived status, and
+    the active sprint. Read-only; any member may read it."""
+    _allowed(session, user, Project, project_id, "Project", "read")
+    requirements = (
+        requirements_with_status(Requirement)
+        .where(Requirement.project_id == project_id, Requirement.deleted_at.is_(None))
+        .subquery()
+    )
+    test_cases = (
+        select(test_status_sql(TestCase).label("status"))
+        .where(TestCase.project_id == project_id, TestCase.archived_at.is_(None))
+        .subquery()
+    )
+
+    def counts(subquery, statuses) -> dict:
+        rows = session.execute(
+            select(subquery.c.status, func.count()).group_by(subquery.c.status)
+        ).all()
+        found = {status: count for status, count in rows}
+        return {"total": sum(found.values()), **{status: found.get(status, 0) for status in statuses}}
+
+    sprint = session.execute(
+        select(Sprint.id, Sprint.name).where(Sprint.project_id == project_id, Sprint.state == "active")
+    ).first()
+    return {
+        "requirements": counts(requirements, ("waiting_for_tests", "failed", "verified")),
+        "test_cases": counts(test_cases, ("passed", "failed", "not_run")),
+        "active_sprint": None if sprint is None else {"id": sprint.id, "name": sprint.name},
+    }
 
 
 # --- Requirements -------------------------------------------------------------

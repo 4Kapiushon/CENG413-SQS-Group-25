@@ -102,7 +102,7 @@ VibeHub has no SSO provider configured for this service, so the platform auth pr
   registration codes in 15 minutes give 429.
 - **Roles** (`project_members`): one per user per project, `pm`, `ba` or `qa`. The creator
   of a project is its PM; the PM adds members by username and keeps at least one PM. The
-  role x action table is `ACTIONS` in `app/auth.py` (README, Login and roles): strict
+  role x action table is `ACTIONS` in `app/auth.py` (docs/API.md, Login and roles): strict
   slide 3 roles, plus the PM may delete requirements. Not a member: 404; role not
   allowed: 403; no login: 401. `/healthz`, `/readyz`, `/`, `/tracker`, `/api/info` stay public.
 - **Requirement delete** (`DELETE /api/requirements/{id}`, supersedes ADR-002's "no

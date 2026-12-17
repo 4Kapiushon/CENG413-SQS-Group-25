@@ -5,7 +5,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
 
 # Stage 2: run the tests. A failing test fails the image build, so no image is pushed.
-# Only tests that need neither Postgres nor Node run here; CI runs all of them (README, CI).
+# Only tests that need neither Postgres nor Node run here; CI runs all of them (docs/OPERATIONS.md, CI).
 FROM python:3.12-slim-bookworm AS test
 WORKDIR /app
 # No .pyc files: the runtime stage copies the tested code from here.

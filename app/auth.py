@@ -223,7 +223,7 @@ def claim_unowned_projects(session: Session, user: User) -> None:
 
 ROLE_NAMES = {"pm": "project manager", "ba": "business analyst", "qa": "QA analyst"}
 
-# The role x action table (README, docs/DECISIONS.md ADR-005). Course slide 3: the PM
+# The role x action table (docs/API.md, docs/DECISIONS.md ADR-005). Course slide 3: the PM
 # creates the project, enters epics, opens sprints and puts requirements in them; the
 # BA writes requirements and acceptance criteria; the QA writes test cases and steps,
 # runs tests and sets results. Slide 7: a QA analyst cannot delete a requirement.

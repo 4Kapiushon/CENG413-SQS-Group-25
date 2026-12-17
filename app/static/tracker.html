@@ -240,12 +240,28 @@
   /* --- Project header and section links ----------------------------------------------- */
   .project-head { display: grid; gap: var(--s2); padding: var(--s4); }
   .project-head .row { align-items: center; }
-  nav.sections { display: flex; gap: var(--s1); overflow-x: auto; scrollbar-width: thin;
-                 margin: var(--s2) calc(-1 * var(--s2)) 0; }
-  nav.sections a { padding: var(--s1) var(--s2); border-radius: var(--radius); color: var(--fg);
-                   text-decoration: none; white-space: nowrap; font-weight: 500;
-                   transition: background-color .15s var(--ease); }
-  nav.sections a:hover { background: var(--hover); }
+  /* --- Tabs: one panel at a time. The row sticks at the top while the project scrolls;
+     scroll-padding keeps a focused control from scrolling under it. ------------------ */
+  html { scroll-padding-top: 72px; }
+  .tabs { position: sticky; top: var(--s2); z-index: 5; display: flex; gap: var(--s1);
+          overflow-x: auto; scrollbar-width: thin; padding: var(--s1); background: var(--tile);
+          border: 1px solid var(--line); border-radius: var(--tile-radius);
+          box-shadow: 0 4px 12px rgba(1, 4, 9, .5); }
+  .tabs [role="tab"] { flex: none; border: 0; background: none; color: var(--muted); white-space: nowrap;
+                       padding: var(--s1) var(--s3); min-height: 32px; }
+  .tabs [role="tab"]:hover { background: var(--hover); color: var(--fg); }
+  .tabs [role="tab"][aria-selected="true"] { background: var(--raise); color: var(--fg);
+                                             box-shadow: inset 0 -2px 0 var(--accent); }
+  .tabs [role="tab"]:focus-visible { outline-offset: -2px; }
+  .tab-count { margin-left: var(--s1); padding: 0 6px; border-radius: 999px; font-size: 12px;
+               background: var(--hover); color: var(--fg); }
+  .tab-count:empty { display: none; }
+  .tab-panel { display: grid; gap: var(--s4); min-width: 0; }
+  .tab-panel:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+  .tab-panel:not([hidden]) { animation: fade .15s var(--ease); }
+  @keyframes fade { from { opacity: 0; } }
+  .reveal { padding: var(--s2) var(--s4) 0; }
+  ul.items > li.flash { background: var(--selected); }
 
   /* --- Test case detail, steps and runs: rows inside one tile -------------------------- */
   .sub { padding-top: var(--s3); border-top: 1px solid var(--line); }
@@ -299,7 +315,7 @@
     main { grid-template-columns: minmax(0, 1fr); padding: var(--s3); gap: var(--s3); }
     .sidebar { position: static; }
     .stats, .sprint-stats { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-    #overview { grid-template-columns: minmax(0, 1fr); }
+    #overview-tiles { grid-template-columns: minmax(0, 1fr); }
     .stats .hero, .stats .wide { grid-column: 1 / -1; }
     .row > .grow { flex-basis: 9rem; }  /* names keep their words; controls wrap below */
     .stat.hero .stat-value { font-size: 36px; }
@@ -395,16 +411,19 @@
           <button type="button" id="project-archive" data-roles="pm"></button>
         </div>
         <p class="pre muted" id="project-description"></p>
-        <nav class="sections" aria-label="Project sections">
-          <a href="#members-box">Members</a>
-          <a href="#epics-box">Epics</a>
-          <a href="#requirements-box">Requirements</a>
-          <a href="#testcases-box">Test cases</a>
-          <a href="#sprints-box">Sprints</a>
-        </nav>
       </div>
 
-      <section class="stats" id="overview" aria-label="Project overview">
+      <div class="tabs" id="tabs" role="tablist" aria-label="Project sections">
+        <button type="button" role="tab" id="tab-overview" aria-controls="panel-overview" aria-selected="true" tabindex="0">Overview</button>
+        <button type="button" role="tab" id="tab-members" aria-controls="panel-members" aria-selected="false" tabindex="-1">Members</button>
+        <button type="button" role="tab" id="tab-epics" aria-controls="panel-epics" aria-selected="false" tabindex="-1">Epics</button>
+        <button type="button" role="tab" id="tab-requirements" aria-controls="panel-requirements" aria-selected="false" tabindex="-1">Requirements <span class="tab-count" id="tab-count-requirements"></span></button>
+        <button type="button" role="tab" id="tab-testcases" aria-controls="panel-testcases" aria-selected="false" tabindex="-1">Test cases <span class="tab-count" id="tab-count-testcases"></span></button>
+        <button type="button" role="tab" id="tab-sprints" aria-controls="panel-sprints" aria-selected="false" tabindex="-1">Sprints</button>
+      </div>
+
+      <div class="tab-panel" role="tabpanel" id="panel-overview" aria-labelledby="tab-overview" tabindex="0">
+      <section class="stats" id="overview-tiles" aria-label="Project overview">
         <div class="tile stat hero">
           <p class="stat-label"><span class="dot verified">Requirements verified</span></p>
           <div class="donut-row">
@@ -432,6 +451,9 @@
         </div>
       </section>
 
+      </div>
+
+      <div class="tab-panel" role="tabpanel" id="panel-members" aria-labelledby="tab-members" tabindex="0" hidden>
       <section class="tile" id="members-box" aria-labelledby="members-heading">
         <div class="tile-head"><h3 id="members-heading">Members</h3></div>
         <ul class="items" id="members-list"></ul>
@@ -452,6 +474,9 @@
         </details>
       </section>
 
+      </div>
+
+      <div class="tab-panel" role="tabpanel" id="panel-epics" aria-labelledby="tab-epics" tabindex="0" hidden>
       <section class="tile" id="epics-box" aria-labelledby="epics-heading">
         <div class="tile-head">
           <h3 id="epics-heading">Epics</h3>
@@ -482,6 +507,9 @@
         </details>
       </section>
 
+      </div>
+
+      <div class="tab-panel" role="tabpanel" id="panel-requirements" aria-labelledby="tab-requirements" tabindex="0" hidden>
       <section class="tile" id="requirements-box" aria-labelledby="requirements-heading">
         <div class="tile-head">
           <h3 id="requirements-heading">Requirements</h3>
@@ -497,6 +525,7 @@
             </label>
           </div>
         </div>
+        <p class="hint reveal" id="requirement-not-shown" hidden></p>
         <ul class="items" id="requirements-list"></ul>
         <button type="button" id="requirements-more" hidden>Load more</button>
         <details class="new" data-roles="ba">
@@ -511,6 +540,9 @@
         </details>
       </section>
 
+      </div>
+
+      <div class="tab-panel" role="tabpanel" id="panel-testcases" aria-labelledby="tab-testcases" tabindex="0" hidden>
       <section class="tile" id="testcases-box" aria-labelledby="testcases-heading">
         <div class="tile-head">
           <h3 id="testcases-heading">Test cases</h3>
@@ -589,6 +621,9 @@
         </div>
       </section>
 
+      </div>
+
+      <div class="tab-panel" role="tabpanel" id="panel-sprints" aria-labelledby="tab-sprints" tabindex="0" hidden>
       <section class="tile" id="sprints-box" aria-labelledby="sprints-heading">
         <div class="tile-head">
           <h3 id="sprints-heading">Sprints</h3>
@@ -662,6 +697,7 @@
           </div>
         </div>
       </section>
+      </div>
     </div>
   </section>
 </main>
@@ -1043,6 +1079,57 @@ function requirementParts(counts) {
   return [["verified", counts.verified], ["failed", counts.failed], ["waiting_for_tests", counts.waiting_for_tests]];
 }
 
+// --- Tabs: one panel at a time; the open tab is the URL hash (#requirements) ------------
+// The hash only picks one of these fixed names; it is never written into the page.
+
+const TABS = ["overview", "members", "epics", "requirements", "testcases", "sprints"];
+let currentTab = "overview";
+
+function tabFromHash() {
+  const name = window.location.hash.slice(1);
+  return TABS.includes(name) ? name : "overview";
+}
+
+// fromHash: the hash already says so (load, Back). reloadBoard: false when the caller
+// opens a board itself right after.
+function showTab(name, { fromHash = false, focus = false, reloadBoard = true } = {}) {
+  const previous = currentTab;
+  currentTab = name;
+  for (const tab of TABS) {
+    const open = tab === name;
+    $("tab-" + tab).setAttribute("aria-selected", String(open));
+    $("tab-" + tab).tabIndex = open ? 0 : -1;
+    $("panel-" + tab).hidden = !open;
+  }
+  keepTabInView();
+  if (focus) $("tab-" + name).focus();
+  if (!fromHash && window.location.hash !== "#" + name) window.location.hash = name;
+  // Back on Sprints with a live board open: reload it now instead of in up to 15 s.
+  if (reloadBoard && name === "sprints" && previous !== "sprints" && me && currentSprint
+      && currentSprint.state !== "closed" && !$("board-panel").hidden) {
+    loadBoard(currentSprint.id).catch(showError);
+  }
+}
+
+// Phones: scroll the tab row so the open tab is in view. Called again once the project
+// shows, since a hidden row has no width to scroll.
+function keepTabInView() {
+  const button = $("tab-" + currentTab), row = $("tabs");
+  row.scrollLeft = button.offsetLeft - (row.clientWidth - button.offsetWidth) / 2;
+}
+
+for (const [index, tab] of TABS.entries()) {
+  $("tab-" + tab).addEventListener("click", () => showTab(tab));
+  // Arrow keys move along the row (and wrap), Home and End go to the ends.
+  $("tab-" + tab).addEventListener("keydown", (event) => {
+    const moves = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: TABS.length - 1 };
+    if (!(event.key in moves)) return;
+    event.preventDefault();
+    showTab(TABS[(moves[event.key] + TABS.length) % TABS.length], { focus: true });
+  });
+}
+window.addEventListener("hashchange", () => showTab(tabFromHash(), { fromHash: true }));
+
 // --- Project overview tiles -------------------------------------------------------
 // Counts from GET /api/projects/{id}/overview, whatever the lists below are filtered to.
 
@@ -1061,6 +1148,8 @@ async function loadOverview() {
   const t = overview.test_cases;
   $("ov-verified").textContent = String(r.verified);
   $("ov-total").textContent = "of " + r.total;
+  $("tab-count-requirements").textContent = String(r.total);
+  $("tab-count-testcases").textContent = String(overview.test_cases.total);
   drawDonut($("ov-req-donut"), "overview-requirements", requirementParts(r), "Requirements", "requirements");
   chartLegend($("ov-req-legend"), requirementParts(r));
   $("ov-tc-total").textContent = "(" + t.total + ")";
@@ -1088,6 +1177,7 @@ function refreshOverviewSoon() {
 $("ov-sprint").addEventListener("click", async () => {
   if (overviewSprintId === null) return;
   try {
+    showTab("sprints", { reloadBoard: false });
     await selectSprint(overviewSprintId);
     $("board-panel").scrollIntoView({ block: "start" });
   } catch (error) { showError(error); }
@@ -1134,6 +1224,7 @@ async function selectProject(projectId) {
   }
   $("project-empty").hidden = true;
   $("project-detail").hidden = false;
+  keepTabInView();
   $("project-name").textContent = currentProject.name;
   $("project-description").textContent = currentProject.description || "";
   $("project-role").textContent = "Your role: " + (ROLE_LABELS[currentProject.my_role] || currentProject.my_role);
@@ -1320,12 +1411,38 @@ $("epics-archived").addEventListener("change", () => loadEpics(true).catch(showE
 
 // --- Requirements -------------------------------------------------------------
 
+const requirementRows = new Map();  // requirement id -> its row in the requirements list
+
+// From a link elsewhere: open the Requirements tab and show that requirement. If a filter
+// hides it, the filters go back to All once; past the loaded pages, a hint says so.
+async function revealRequirement(requirementId) {
+  showTab("requirements");
+  $("requirement-not-shown").hidden = true;
+  if (!requirementRows.has(requirementId) && ($("requirements-epic").value || $("requirements-status").value)) {
+    $("requirements-epic").value = "";
+    $("requirements-status").value = "";
+    await loadRequirements(true);
+  }
+  const row = requirementRows.get(requirementId);
+  if (!row) {
+    $("requirement-not-shown").textContent = "Requirement #" + requirementId + " is not on the loaded pages: use Load more.";
+    $("requirement-not-shown").hidden = false;
+    return;
+  }
+  row.tabIndex = -1;
+  row.focus();
+  row.className = "flash";
+  setTimeout(() => { row.className = ""; }, 1600);
+}
+
 const loadRequirements = pagedList({
   listId: "requirements-list", moreId: "requirements-more", empty: "No requirements.",
   segments: () => ["projects", currentProject.id, "requirements"],
   params: () => ({ epic_id: $("requirements-epic").value, status: $("requirements-status").value }),
+  onReset: () => requirementRows.clear(),
   render: (requirement) => {
     const li = el("li");
+    requirementRows.set(requirement.id, li);
     const row = el("div", null, "row");
     row.append(el("span", "#" + requirement.id, "muted small"));
     row.append(el("strong", requirement.title, "grow"));
@@ -1391,7 +1508,10 @@ async function showLinkedTests(requirementId, list) {
     const li = el("li", null, "row small");
     const open = el("button", test.title, "link grow");
     open.type = "button";
-    open.addEventListener("click", () => selectTestCase(test.id).catch(showError));
+    open.addEventListener("click", () => {
+      showTab("testcases");
+      selectTestCase(test.id).catch(showError);
+    });
     li.append(open, statusBadge(test.status));
     if (test.archived_at) li.append(el("span", "archived: not counted", "badge"));
     list.append(li);
@@ -1566,7 +1686,10 @@ const loadLinkedRequirements = pagedList({
   params: () => ({}),
   render: (requirement) => {
     const li = el("li", null, "row");
-    li.append(el("span", "#" + requirement.id, "muted small"), el("span", requirement.title, "grow"));
+    const open = el("button", requirement.title, "link grow");
+    open.type = "button";
+    open.addEventListener("click", () => revealRequirement(requirement.id).catch(showError));
+    li.append(el("span", "#" + requirement.id, "muted small"), open);
     li.append(statusBadge(requirement.status));
     const unlink = el("button", "Unlink");
     unlink.type = "button";
@@ -1850,7 +1973,10 @@ function sprintControl(requirement) {
   if (requirement.sprint) {
     const go = el("button", "In sprint: " + requirement.sprint.name, "link");
     go.type = "button";
-    go.addEventListener("click", () => selectSprint(requirement.sprint.id).catch(showError));
+    go.addEventListener("click", () => {
+      showTab("sprints", { reloadBoard: false });
+      selectSprint(requirement.sprint.id).catch(showError);
+    });
     box.append(go, el("span", STATUS_LABELS[requirement.sprint.state], "badge"));
     return box;
   }
@@ -1963,16 +2089,17 @@ for (const action of ["start", "close"]) {
   });
 }
 
-// Live board: reload while it is open and the tab is visible, so results QA records
-// elsewhere show up. Closed boards do not change, so they are not reloaded.
+// Live board: reload while it is open on the Sprints tab and the browser tab is visible,
+// so results QA records elsewhere show up. Closed boards do not change, so they are not reloaded.
 setInterval(() => {
   if (me && currentSprint && currentSprint.state !== "closed" && !$("board-panel").hidden
-      && document.visibilityState === "visible") {
+      && currentTab === "sprints" && document.visibilityState === "visible") {
     loadBoard(currentSprint.id).catch(showError);
     loadSprints(true).catch(showError);
   }
 }, BOARD_REFRESH_MS);
 
+showTab(tabFromHash(), { fromHash: true });
 startPage().catch(showError);
 </script>
 </body>

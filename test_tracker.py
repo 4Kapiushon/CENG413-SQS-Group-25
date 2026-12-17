@@ -350,6 +350,7 @@ const [pagePath, scenarioJson] = process.argv.slice(2);
 const scenario = JSON.parse(scenarioJson);
 
 let nodeCount = 0;
+let focused = null;  // the node the page last focused
 function makeNode(tag) {
   return {
     uid: ++nodeCount,  // identity: a node updated in place keeps its uid
@@ -360,6 +361,7 @@ function makeNode(tag) {
     append(...nodes) { this.children.push(...nodes); },
     replaceChildren(...nodes) { this.children = nodes; },
     setAttribute(key, value) { this.attrs[key] = value; if (key === "class") this.classLog.push(value); },
+    focus() { focused = this; },
     removeAttribute(key) { delete this.attrs[key]; },
     reset() {},
   };
@@ -392,7 +394,14 @@ const document = {
   createElementNS: (ns, tag) => Object.assign(makeNode(tag), { ns }),
   querySelectorAll: () => [],
 };
-const window = { location: { origin: "http://page.test" }, addEventListener() {} };
+// location.hash behaves like a browser's: assigning "x" reads back as "#x".
+let hash = scenario.hash || "";
+const windowListeners = {};
+const window = {
+  location: { origin: "http://page.test", get hash() { return hash; }, set hash(value) { hash = "#" + String(value).replace(/^#/, ""); } },
+  addEventListener(type, fn) { (windowListeners[type] ||= []).push(fn); },
+};
+const intervals = [];  // the live-board timer, run by hand in the tab tests
 class Option { constructor(text, value) { this.text = text; this.value = value; } }
 
 const requested = [];
@@ -427,11 +436,14 @@ async function fetch(url, init) {
     id, name: "P", title: "T", priority: "high", archived_at: null, epic_id: null,
     status: "failed", tests, step_count: 1, created_at: "2026-12-15T00:00:00Z",
     passed: 0, failed: 1, not_run: 0, tester_name: "QA",
-    sprint: null, state: "active", summary: { total: 1, waiting_for_tests: 0, failed: 1, verified: 0 },
+    sprint: scenario.req_in_sprint ? { id: scenario.sprint_id, name: "S", state: "active" } : null,
+    state: "active", summary: { total: 1, waiting_for_tests: 0, failed: 1, verified: 0 },
     my_role: scenario.role, user_id: 2, username: "bea.ba", display_name: "Bea", role: "ba",
   });
   const listIds = [
-    [/\/epics$/, scenario.epic_id], [/\/requirements$/, scenario.requirement_id],
+    [/\/epics$/, scenario.epic_id],
+    [/^\/api\/projects\/\d+\/requirements$/, scenario.list_requirement_id || scenario.requirement_id],
+    [/\/requirements$/, scenario.requirement_id],
     [/\/test-cases$/, scenario.test_case_id], [/\/runs$/, scenario.run_id],
     [/\/sprints$/, scenario.sprint_id], [/.*/, scenario.project_id],
   ];
@@ -505,8 +517,16 @@ const fire = async (id, type) => { for (const fn of byId(id).listeners[type] || 
     // Short timers run (the overview refresh after a change); the "Saved" note's 2.5 s
     // hide timer does not, so the run does not wait for it.
     setTimeout: (fn, ms) => (ms >= 1000 ? 0 : setTimeout(fn, ms)),
-    setInterval: () => 0,  // the live-board timer is not run here
+    setInterval: (fn) => { intervals.push(fn); return 0; },  // run only by the tab tests
   });
+  // Layout for the tab row: 80 px tabs 100 px apart in a 200 px row, but only once the
+  // project is shown (a hidden row has no width, as in a browser).
+  const TAB_IDS = ["overview", "members", "epics", "requirements", "testcases", "sprints"];
+  byId("project-detail").hidden = true;  // as in the markup
+  const shown = () => byId("project-detail").hidden === false;
+  TAB_IDS.forEach((t, i) => Object.defineProperties(byId("tab-" + t), {
+    offsetLeft: { get: () => (shown() ? 100 * i : 0) }, offsetWidth: { get: () => (shown() ? 80 : 0) } }));
+  Object.defineProperty(byId("tabs"), "clientWidth", { get: () => (shown() ? 200 : 0) });
   vm.runInContext(script, context);
   await settle();
   if (scenario.logged_out) {  // a visitor who is not logged in only sees the login form
@@ -558,6 +578,42 @@ const fire = async (id, type) => { for (const fn of byId(id).listeners[type] || 
     await context.uploadEvidence(scenario.run_id, 1, file).catch(context.showError);
     await context.removeEvidence(scenario.run_id, scenario.evidence_id).catch(context.showError);
   }
+  // Tab actions, in order; a snapshot of the tabs and the new requests after each one.
+  const TAB_NAMES = ["overview", "members", "epics", "requirements", "testcases", "sprints"];
+  const tabState = () => ({
+    selected: TAB_NAMES.filter((t) => byId("tab-" + t).attrs["aria-selected"] === "true"),
+    tabindex: TAB_NAMES.map((t) => byId("tab-" + t).tabIndex),
+    open: TAB_NAMES.filter((t) => byId("panel-" + t).hidden === false),
+    hash, focused: focused && focused.tag,
+  });
+  const findButton = (node, text) => {
+    if (!node || typeof node !== "object") return null;
+    if (node.tag === "button" && String(node.textContent).startsWith(text)) return node;
+    for (const child of node.children || []) { const hit = findButton(child, text); if (hit) return hit; }
+    return null;
+  };
+  const tabSteps = [];
+  tabSteps.push({ action: "start", ...tabState() });
+  for (const step of scenario.tab_actions || []) {
+    const before = requested.length;
+    if (step.click) for (const fn of byId("tab-" + step.click).listeners.click) fn();
+    if (step.key) for (const fn of byId("tab-" + step.key[0]).listeners.keydown) fn({ key: step.key[1], preventDefault() {} });
+    if (step.hash !== undefined) { hash = step.hash; for (const fn of windowListeners.hashchange || []) fn(); }
+    if (step.tick) for (const fn of intervals) fn();
+    if (step.ov_sprint) for (const fn of byId("ov-sprint").listeners.click) fn();
+    if (step.in_sprint) for (const fn of findButton(byId("requirements-list"), "In sprint").listeners.click) fn();
+    if (step.linked_test) {
+      const list = makeNode("ul");
+      await context.showLinkedTests(scenario.requirement_id, list);
+      for (const fn of findButton(list, "T").listeners.click) fn();
+    }
+    if (step.linked_requirement) for (const fn of findButton(byId("linked-requirements"), "T").listeners.click) fn();
+    await settle(); await settle();
+    tabSteps.push({ action: JSON.stringify(step), ...tabState(),
+                    requests: requested.slice(before).map((r) => r.method + " " + r.url),
+                    focusedText: focused && focused.textContent,
+                    hint: byId("requirement-not-shown").hidden ? null : byId("requirement-not-shown").textContent });
+  }
   let chartsBefore = null;
   if (scenario.redraw) {  // later redraws: after a change, the 15 s board refresh, a reloaded list
     chartsBefore = chartsOf();
@@ -595,6 +651,9 @@ const fire = async (id, type) => { for (const fn of byId(id).listeners[type] || 
     boardText,
     charts: chartsOf(),
     chartsBefore,
+    tabSteps,
+    tabRowScroll: byId("tabs").scrollLeft,
+    tabCounts: [byId("tab-count-requirements").textContent, byId("tab-count-testcases").textContent],
     stripText: byId("run-strip-text").textContent,
     legend: texts(byId("ov-req-legend")),
     runRows: texts(byId("runs-list")),
@@ -970,3 +1029,107 @@ def test_run_rows_spell_out_their_step_counts(tmp_path):
     assert not any(mark in text for text in shown for mark in "✓✗")
     html = TRACKER_PAGE.read_text(encoding="utf-8")
     assert "✓" not in html and "✗" not in html  # the old form is gone everywhere
+
+
+# --- Tabs ------------------------------------------------------------------------------------
+
+TAB_NAMES = ["overview", "members", "epics", "requirements", "testcases", "sprints"]
+
+
+def _tabs(tmp_path, actions=(), **scenario):
+    return run_page(tmp_path, tab_actions=list(actions), **scenario)["tabSteps"]
+
+
+def _only(state, name):
+    assert state["selected"] == [name] and state["open"] == [name], state
+    assert state["tabindex"] == [0 if t == name else -1 for t in TAB_NAMES], state
+
+
+@needs_node
+def test_overview_is_the_default_tab_and_only_one_panel_shows(tmp_path):
+    [start] = _tabs(tmp_path)
+    _only(start, "overview")
+    assert start["hash"] == ""  # opening the default does not add a hash
+
+
+@needs_node
+@pytest.mark.parametrize("given, expected", [
+    ("#requirements", "requirements"), ("#sprints", "sprints"),
+    ("#nonsense", "overview"), ('#<img src=x onerror="alert(1)">', "overview"), ("#", "overview"),
+])
+def test_the_hash_picks_the_tab_and_anything_else_means_overview(tmp_path, given, expected):
+    [start] = _tabs(tmp_path, hash=given)
+    _only(start, expected)
+
+
+@needs_node
+def test_a_click_sets_the_hash_and_back_switches_the_panel(tmp_path):
+    steps = _tabs(tmp_path, [{"click": "epics"}, {"click": "testcases"}, {"hash": "#epics"}, {"hash": ""}])
+    _only(steps[1], "epics")
+    assert steps[1]["hash"] == "#epics"
+    _only(steps[2], "testcases")
+    assert steps[2]["hash"] == "#testcases"
+    _only(steps[3], "epics")      # Back: the hash changed, the panel follows
+    _only(steps[4], "overview")   # Back to no hash
+    assert all(step.get("requests", []) == [] for step in steps)  # switching loads nothing
+
+
+@needs_node
+def test_arrow_keys_home_and_end_move_between_tabs_and_wrap(tmp_path):
+    steps = _tabs(tmp_path, [{"key": ["overview", "ArrowLeft"]}, {"key": ["sprints", "ArrowRight"]},
+                             {"key": ["overview", "ArrowRight"]}, {"key": ["members", "End"]},
+                             {"key": ["sprints", "Home"]}, {"key": ["overview", "Enter"]}])
+    assert [step["selected"] for step in steps[1:]] == [
+        ["sprints"], ["overview"], ["members"], ["sprints"], ["overview"], ["overview"]]
+    assert all(step["focused"] == "#tab-" + step["selected"][0] for step in steps[1:6])
+
+
+@needs_node
+def test_tab_counts_come_from_the_overview_without_a_new_request(tmp_path):
+    page = run_page(tmp_path)
+    assert page["tabCounts"] == ["9", "12"]
+    paths = [urlsplit(r["url"]).path for r in page["requested"]]
+    assert paths.count("/api/projects/1/overview") == 1
+
+
+@needs_node
+def test_links_switch_to_the_right_tab(tmp_path):
+    steps = _tabs(tmp_path, [{"ov_sprint": True}, {"click": "overview"}, {"in_sprint": True},
+                             {"linked_test": True}, {"linked_requirement": True}],
+                  req_in_sprint=True, sprint_id=8, test_case_id=5, requirement_id=4)
+    _only(steps[1], "sprints")
+    assert "GET /api/sprints/8/board" in steps[1]["requests"]
+    assert steps[1]["requests"].count("GET /api/sprints/8/board") == 1  # no second, wasted load
+    _only(steps[3], "sprints")
+    assert "GET /api/sprints/8/board" in steps[3]["requests"]
+    _only(steps[4], "testcases")
+    assert "GET /api/test-cases/5" in steps[4]["requests"]
+    _only(steps[5], "requirements")
+    assert steps[5]["focused"] == "li" and steps[5]["hint"] is None  # the row is shown and focused
+
+
+@needs_node
+def test_a_linked_requirement_hidden_by_a_filter_clears_the_filters_once(tmp_path):
+    # The harness's last requirements filter is status=failed; the list holds #99, not #4.
+    steps = _tabs(tmp_path, [{"linked_requirement": True}], requirement_id=4, list_requirement_id=99)
+    _only(steps[1], "requirements")
+    reloads = [r for r in steps[1]["requests"] if urlsplit(r.split(" ")[1]).path == "/api/projects/1/requirements"]
+    assert len(reloads) == 1 and "status=" not in reloads[0] and "epic_id=" not in reloads[0], reloads
+    assert steps[1]["hint"] == "Requirement #4 is not on the loaded pages: use Load more."
+
+
+@needs_node
+def test_the_board_refreshes_only_while_the_sprints_tab_is_open(tmp_path):
+    steps = _tabs(tmp_path, [{"tick": True}, {"click": "sprints"}, {"tick": True}, {"click": "members"}, {"tick": True}],
+                  sprint_id=8)
+    board = "GET /api/sprints/8/board"
+    assert board not in steps[1]["requests"]   # Overview open: no refresh
+    assert board in steps[2]["requests"]       # opening Sprints reloads the open board once
+    assert board in steps[3]["requests"]       # and the 15 s timer refreshes it there
+    assert board not in steps[5]["requests"]   # another tab: no refresh
+
+
+@needs_node
+def test_a_phone_scrolls_the_tab_row_to_the_open_tab_once_the_project_shows(tmp_path):
+    # #sprints is the sixth tab: 500 px in, 80 wide, in a 200 px row -> scrolled to 440.
+    assert run_page(tmp_path, hash="#sprints")["tabRowScroll"] == 440

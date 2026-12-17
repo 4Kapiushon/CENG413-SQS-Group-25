@@ -12,8 +12,8 @@ tests (Dockerfile `test` stage); Actions runs all of them with Postgres and Node
 
 After each phase or each fix that went through a VibeHub build, append a row to
 `docs/AI-LOG.md` (date, tool, task, what the team changed or decided, one AI
-mistake and how it was caught). It is a draft; the team confirms it before it moves
-to the README's AI use log. Never invent a team decision or a mistake.
+mistake and how it was caught). The team has confirmed it; the short version is in the README's AI use log and the full
+entries are in docs/AI-LOG.md. Never invent a team decision or a mistake.
 
 ## VibeHub
 This project deploys on VibeHub (https://vibehub-okan-university.atptech.services). For platform topics — build, deploy,

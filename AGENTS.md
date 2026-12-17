@@ -11,7 +11,7 @@ passed): check the run for that exact commit first. The build itself runs only t
 tests (Dockerfile `test` stage); Actions runs all of them with Postgres and Node.
 
 After each phase or each fix that went through a VibeHub build, append a row to
-`docs/AI-LOG-DRAFT.md` (date, tool, task, what the team changed or decided, one AI
+`docs/AI-LOG.md` (date, tool, task, what the team changed or decided, one AI
 mistake and how it was caught). It is a draft; the team confirms it before it moves
 to the README's AI use log. Never invent a team decision or a mistake.
 

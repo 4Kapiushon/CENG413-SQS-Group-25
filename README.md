@@ -49,7 +49,7 @@ Every endpoint below needs a login (see Login and roles); without one it answers
 | `GET` / `POST /api/projects/{id}/members`, `PATCH …/members/{user_id}`, `POST …/members/{user_id}/remove` | list members; add by username with a role; change a role; remove |
 | `POST /api/projects`, `GET /api/projects` | create (you become its PM), list the projects you are a member of (`my_role`) |
 | `GET` / `PATCH /api/projects/{id}`, `POST …/archive`, `POST …/unarchive` | read, edit, archive |
-| `GET /api/projects/{id}/overview` | counts for the page's tiles: requirements per status (deleted ones skipped), test cases per status (archived ones skipped), the active sprint |
+| `GET /api/projects/{id}/overview` | counts for the page's tiles: requirements per status (deleted ones skipped), test cases per status (archived ones skipped), the active sprint, requirements per status for each epic that has any |
 | `POST` / `GET /api/projects/{id}/epics` (`?priority=`) | create, list epics |
 | `GET` / `PATCH /api/epics/{id}`, `POST …/archive`, `POST …/unarchive` | read, edit, archive |
 | `POST` / `GET /api/projects/{id}/requirements` (`?epic_id=`) | create, list requirements |

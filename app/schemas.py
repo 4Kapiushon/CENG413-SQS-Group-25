@@ -353,6 +353,11 @@ class TestCaseCounts(BaseModel):
     not_run: int
 
 
+class EpicCounts(RequirementCounts):
+    """One epic's requirements (not deleted) per derived status."""
+    epic_id: int
+
+
 class ActiveSprint(BaseModel):
     id: int
     name: str
@@ -363,6 +368,8 @@ class ProjectOverview(BaseModel):
     requirements: RequirementCounts
     test_cases: TestCaseCounts
     active_sprint: ActiveSprint | None
+    epics: list[EpicCounts] = Field(
+        description="Per epic (archived ones too) with at least one requirement; requirements without an epic are left out.")
 
 
 class SprintOut(ResponseModel):

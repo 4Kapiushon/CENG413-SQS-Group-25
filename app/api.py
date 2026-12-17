@@ -295,9 +295,10 @@ def unarchive_epic(epic_id: int, user: CurrentUser, session: SessionDep):
 
 @router.get("/projects/{project_id}/overview", response_model=ProjectOverview)
 def project_overview(project_id: int, user: CurrentUser, session: SessionDep):
-    """Counts for the page's overview tiles, whatever the page's list filters: requirements
-    (deleted ones skipped) and test cases (archived ones skipped) per derived status, and
-    the active sprint. Read-only; any member may read it."""
+    """Counts for the page's overview tiles and charts, whatever the page's list filters:
+    requirements (deleted ones skipped) and test cases (archived ones skipped) per derived
+    status, the active sprint, and requirements per status for each epic that has any.
+    Read-only; any member may read it."""
     _allowed(session, user, Project, project_id, "Project", "read")
     requirements = (
         requirements_with_status(Requirement)
@@ -317,6 +318,18 @@ def project_overview(project_id: int, user: CurrentUser, session: SessionDep):
         found = {status: count for status, count in rows}
         return {"total": sum(found.values()), **{status: found.get(status, 0) for status in statuses}}
 
+    epics: dict[int, dict] = {}
+    for epic_id, status, count in session.execute(
+        select(requirements.c.epic_id, requirements.c.status, func.count())
+        .where(requirements.c.epic_id.is_not(None))
+        .group_by(requirements.c.epic_id, requirements.c.status)
+        .order_by(requirements.c.epic_id)
+    ):
+        epic = epics.setdefault(epic_id, {
+            "epic_id": epic_id, "total": 0, "waiting_for_tests": 0, "failed": 0, "verified": 0})
+        epic[status] = count
+        epic["total"] += count
+
     sprint = session.execute(
         select(Sprint.id, Sprint.name).where(Sprint.project_id == project_id, Sprint.state == "active")
     ).first()
@@ -324,6 +337,7 @@ def project_overview(project_id: int, user: CurrentUser, session: SessionDep):
         "requirements": counts(requirements, ("waiting_for_tests", "failed", "verified")),
         "test_cases": counts(test_cases, ("passed", "failed", "not_run")),
         "active_sprint": None if sprint is None else {"id": sprint.id, "name": sprint.name},
+        "epics": list(epics.values()),
     }
 
 

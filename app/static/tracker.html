@@ -139,6 +139,7 @@
   .row { display: flex; gap: var(--s2); align-items: baseline; flex-wrap: wrap; }
   .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .muted { color: var(--muted); }
+  .counts { white-space: normal; overflow-wrap: anywhere; }  /* wraps instead of running off the edge */
   .small { font-size: 12px; }
   .pre { white-space: pre-wrap; margin: 0; overflow-wrap: anywhere; }
   .hint { font-size: 12px; color: var(--muted); margin: 0; }
@@ -183,14 +184,33 @@
   .sprint-stats { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr); }
   .sprint-stats .wide { grid-column: 1 / -1; }
 
-  /* Test results: one thin bar, widths from the counts (flex-grow set by the script). */
-  .bar { display: flex; height: 8px; margin: var(--s2) 0; border-radius: 999px; overflow: hidden;
-         background: var(--line); }
-  .bar > span { flex: 0 0 0; transition: flex-grow .4s var(--ease); }
-  .bar .passed { background: var(--ok); }
-  .bar .failed { background: var(--err); }
-  .bar .not_run { background: var(--warn); }
-  .legend { display: flex; gap: var(--s4); flex-wrap: wrap; font-size: 12px; }
+  /* --- Charts: inline SVG drawn by the script from the API's counts. Status colours
+     only (each at least 6.7:1 on a tile); the numbers are always also written as text. */
+  .chart { display: block; overflow: hidden; }
+  .chart .track { fill: var(--line); }
+  .chart .verified, .chart .passed { fill: var(--ok); stroke: var(--ok); }
+  .chart .failed { fill: var(--err); stroke: var(--err); }
+  .chart .waiting_for_tests, .chart .not_run { fill: var(--warn); stroke: var(--warn); }
+  .chart.bar { width: 100%; height: 8px; border-radius: 999px; }
+  .chart.bar rect, .chart.strip rect { stroke: none; }
+  .chart.bar rect.seg { stroke: var(--tile); stroke-width: 2px; vector-effect: non-scaling-stroke; }  /* a gap between parts */
+  .chart.donut { flex: none; width: 96px; height: 96px; overflow: visible; }
+  .chart.donut circle { fill: none; }
+  .chart.donut .track { stroke: var(--line); }
+  .chart.donut text { fill: var(--fg); stroke: none; font-size: 9px; font-weight: 700; }
+  .chart.strip { height: 10px; max-width: 100%; }
+  .row .chart.bar { flex: none; width: 120px; align-self: center; }
+  .meter { align-items: center; margin-top: var(--s1); }
+  .donut-row { display: flex; gap: var(--s4); align-items: center; flex-wrap: wrap; }
+  .donut-row > div { flex: 1 1 0; min-width: 11rem; }
+  #ov-tc-bar, #results-bar { margin: var(--s2) 0; }
+  /* The draw-in plays only on a chart's first appearance (class "intro", removed when it
+     ends); later redraws change sizes in place. Off under prefers-reduced-motion. */
+  .chart.intro rect.seg { transform-box: view-box; transform-origin: 0 0; animation: grow .6s var(--ease) both; }
+  .chart.intro circle.seg { animation: sweep .7s var(--ease) both; }
+  @keyframes grow { from { transform: scaleX(0); } }
+  @keyframes sweep { from { stroke-dasharray: 0 100; } }
+  .legend { display: flex; gap: var(--s2) var(--s4); flex-wrap: wrap; margin: 0; font-size: 12px; }
   .legend b { font-weight: 600; }
 
   /* --- Folded forms, criteria and linked tests: smooth open and close ------------------ */
@@ -387,11 +407,13 @@
       <section class="stats" id="overview" aria-label="Project overview">
         <div class="tile stat hero">
           <p class="stat-label"><span class="dot verified">Requirements verified</span></p>
-          <p class="stat-value"><span id="ov-verified">–</span><span class="stat-of" id="ov-total"></span></p>
-          <p class="stat-sub">
-            <span class="tone-failed"><span id="ov-req-failed">–</span> failed</span>
-            <span class="tone-waiting"><span id="ov-req-waiting">–</span> waiting for tests</span>
-          </p>
+          <div class="donut-row">
+            <svg id="ov-req-donut" class="chart donut"></svg>
+            <div>
+              <p class="stat-value"><span id="ov-verified">–</span><span class="stat-of" id="ov-total"></span></p>
+              <p class="legend" id="ov-req-legend"></p>
+            </div>
+          </div>
         </div>
         <div class="tile stat">
           <p class="stat-label">Test cases <span id="ov-tc-total"></span></p>
@@ -400,6 +422,7 @@
             <div><p class="stat-value tone-failed" id="ov-tc-failed">–</p><span class="dot failed small">Failed</span></div>
             <div><p class="stat-value tone-waiting" id="ov-tc-not_run">–</p><span class="dot not_run small">Not run</span></div>
           </div>
+          <svg id="ov-tc-bar" class="chart bar"></svg>
         </div>
         <div class="tile stat">
           <p class="stat-label">Active sprint</p>
@@ -546,6 +569,8 @@
         </div>
 
         <h4 class="sub">Runs</h4>
+        <svg id="run-strip" class="chart strip"></svg>
+        <p class="hint" id="run-strip-text"></p>
         <form id="run-form" data-roles="qa">
           <label>Tester name <input name="tester_name" maxlength="100"></label>
           <label>Note (build, environment) <textarea name="note" maxlength="5000"></textarea></label>
@@ -620,9 +645,7 @@
           </div>
           <div class="tile stat wide">
             <p class="stat-label">Test results across the sprint's requirements</p>
-            <div class="bar" id="results-bar" role="img">
-              <span class="passed" id="bar-passed"></span><span class="failed" id="bar-failed"></span><span class="not_run" id="bar-not_run"></span>
-            </div>
+            <svg id="results-bar" class="chart bar"></svg>
             <p class="hint" id="results-empty" hidden>No linked tests yet.</p>
             <p class="legend">
               <span class="dot passed">Passed <b id="results-passed">0</b></span>
@@ -682,6 +705,11 @@ const STATUS_LABELS = {
   verified: "Verified", waiting_for_tests: "Waiting for tests",
   planned: "Planned", active: "Active", closed: "Closed",
 };
+
+// "1 passed · 1 failed · 1 not run": a run's step results or a requirement's test results.
+function resultCounts(counts) {
+  return counts.passed + " passed · " + counts.failed + " failed · " + counts.not_run + " not run";
+}
 
 function summaryText(summary) {
   return summary.waiting_for_tests + " waiting · " + summary.failed + " failed · " + summary.verified + " verified";
@@ -854,11 +882,11 @@ function formBody(form) {
 
 // A paged list: "Load more" follows next_after from the API.
 // If a page cannot be loaded, the list says so and the banner shows why.
-function pagedList({ listId, moreId, segments, params, render, empty }) {
+function pagedList({ listId, moreId, segments, params, render, empty, onReset }) {
   const state = { next: null };
   const list = $(listId), more = $(moreId);
   async function load(reset) {
-    if (reset) { list.replaceChildren(); state.next = null; more.hidden = true; }
+    if (reset) { list.replaceChildren(); state.next = null; more.hidden = true; if (onReset) onReset(); }
     let page;
     try {
       page = await api(segments(), { params: { ...params(), limit: 50, after: state.next } });
@@ -886,10 +914,141 @@ async function fetchAll(segments, params) {
   return items;
 }
 
+// --- Charts: inline SVG made with createElementNS, never from HTML strings --------------
+// Every chart gets role="img", an aria-label with its numbers, and a title per segment;
+// the same numbers are also written as text next to it. Sizes come only from the counts.
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+const PART_LABELS = {
+  verified: "Verified", failed: "Failed", waiting_for_tests: "Waiting for tests",
+  passed: "Passed", not_run: "Not run",
+};
+const drawnCharts = new Set();  // keys of charts already shown once: no second draw-in
+
+// SVG elements have no .hidden property: the hidden attribute is what the CSS hides.
+function setHidden(node, hidden) {
+  if (hidden) node.setAttribute("hidden", "");
+  else node.removeAttribute("hidden");
+}
+
+function svgEl(tag, attrs) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [key, value] of Object.entries(attrs || {})) node.setAttribute(key, String(value));
+  return node;
+}
+
+// A count's share of the total, in percent with 2 decimals (0 when there is nothing).
+function share(count, total) {
+  return total ? Math.round((count / total) * 10000) / 100 : 0;
+}
+
+function percentText(count, total) {
+  return (total ? Math.round((count / total) * 100) : 0) + "%";
+}
+
+function sumOf(parts) {
+  return parts.reduce((sum, [, count]) => sum + count, 0);
+}
+
+function chartLabel(title, parts, noun) {
+  const total = sumOf(parts);
+  return title + ": " + parts.map(([name, count]) => count + " " + PART_LABELS[name].toLowerCase()).join(", ")
+    + ", " + total + " " + noun + " in all";
+}
+
+function segmentTitle(name, count, total, noun) {
+  return PART_LABELS[name] + ": " + count + " of " + total + " " + noun + " (" + percentText(count, total) + ")";
+}
+
+// The first draw of a chart (by key) plays the draw-in; the class goes when it ends, so
+// hiding and showing the chart later does not replay it either.
+function startChart(svg, key, kind) {
+  svg.setAttribute("role", "img");
+  if (drawnCharts.has(key)) {
+    svg.setAttribute("class", "chart " + kind);
+    return;
+  }
+  drawnCharts.add(key);
+  svg.setAttribute("class", "chart " + kind + " intro");
+  svg.addEventListener("animationend", () => svg.setAttribute("class", "chart " + kind), { once: true });
+}
+
+// A stacked bar: segments are made once, then only their x and width change.
+// parts: [[status, count], ...] in drawing order.
+function drawBar(svg, key, parts, title, noun) {
+  const total = sumOf(parts);
+  if (svg.children.length !== parts.length + 1) {
+    svg.replaceChildren(svgEl("rect", { class: "track", x: 0, y: 0, width: 100, height: 8 }));
+    for (const [name] of parts) {
+      const segment = svgEl("rect", { class: "seg " + name, y: 0, height: 8 });
+      segment.append(svgEl("title"));
+      svg.append(segment);
+    }
+    svg.setAttribute("viewBox", "0 0 100 8");
+    svg.setAttribute("preserveAspectRatio", "none");
+    startChart(svg, key, "bar");
+  }
+  let x = 0;
+  parts.forEach(([name, count], index) => {
+    const segment = svg.children[index + 1];
+    const width = share(count, total);
+    segment.setAttribute("x", String(Math.round(x * 100) / 100));
+    segment.setAttribute("width", String(width));
+    segment.children[0].textContent = segmentTitle(name, count, total, noun);
+    x += width;
+  });
+  svg.setAttribute("aria-label", chartLabel(title, parts, noun));
+}
+
+// A donut: a ring of circumference 100, so each segment's length is its percentage.
+function drawDonut(svg, key, parts, title, noun) {
+  const total = sumOf(parts);
+  if (svg.children.length !== parts.length + 2) {
+    const ring = { cx: 21, cy: 21, r: 15.915, "stroke-width": 5 };
+    svg.replaceChildren(svgEl("circle", { ...ring, class: "track" }));
+    for (const [name] of parts) {
+      const segment = svgEl("circle", { ...ring, class: "seg " + name });
+      segment.append(svgEl("title"));
+      svg.append(segment);
+    }
+    svg.append(svgEl("text", { x: 21, y: 21, "text-anchor": "middle", "dominant-baseline": "central" }));
+    svg.setAttribute("viewBox", "0 0 42 42");
+    startChart(svg, key, "donut");
+  }
+  let before = 0;
+  parts.forEach(([name, count], index) => {
+    const segment = svg.children[index + 1];
+    const length = share(count, total);
+    segment.setAttribute("stroke-dasharray", length + " " + Math.round((100 - length) * 100) / 100);
+    // Start at 12 o'clock: an offset of 25 turns the ring's start from 3 o'clock to the top.
+    segment.setAttribute("stroke-dashoffset", String(Math.round(((125 - before) % 100) * 100) / 100));
+    segment.children[0].textContent = segmentTitle(name, count, total, noun);
+    before += length;
+  });
+  svg.children[parts.length + 1].textContent = String(total);
+  svg.setAttribute("aria-label", chartLabel(title, parts, noun));
+}
+
+// The numbers beside a chart, as text: "Failed 1 (20%)".
+function chartLegend(node, parts) {
+  const total = sumOf(parts);
+  node.replaceChildren(...parts.map(([name, count]) => {
+    const item = el("span", PART_LABELS[name] + " ", "dot " + name);
+    item.append(el("b", String(count)), el("span", " (" + percentText(count, total) + ")", "muted"));
+    return item;
+  }));
+}
+
+function requirementParts(counts) {
+  return [["verified", counts.verified], ["failed", counts.failed], ["waiting_for_tests", counts.waiting_for_tests]];
+}
+
 // --- Project overview tiles -------------------------------------------------------
 // Counts from GET /api/projects/{id}/overview, whatever the lists below are filtered to.
 
-const OVERVIEW_NUMBERS = ["ov-verified", "ov-req-failed", "ov-req-waiting", "ov-tc-passed", "ov-tc-failed", "ov-tc-not_run"];
+const OVERVIEW_NUMBERS = ["ov-verified", "ov-tc-passed", "ov-tc-failed", "ov-tc-not_run"];
+let epicCounts = new Map();   // epic id -> its requirement counts, from the overview
+const epicMeters = new Map(); // epic id -> { bar, text } in the epics list
 let overviewSprintId = null;
 let overviewTimer = 0;
 
@@ -902,12 +1061,16 @@ async function loadOverview() {
   const t = overview.test_cases;
   $("ov-verified").textContent = String(r.verified);
   $("ov-total").textContent = "of " + r.total;
-  $("ov-req-failed").textContent = String(r.failed);
-  $("ov-req-waiting").textContent = String(r.waiting_for_tests);
+  drawDonut($("ov-req-donut"), "overview-requirements", requirementParts(r), "Requirements", "requirements");
+  chartLegend($("ov-req-legend"), requirementParts(r));
   $("ov-tc-total").textContent = "(" + t.total + ")";
   $("ov-tc-passed").textContent = String(t.passed);
   $("ov-tc-failed").textContent = String(t.failed);
   $("ov-tc-not_run").textContent = String(t.not_run);
+  drawBar($("ov-tc-bar"), "overview-test-cases",
+          [["passed", t.passed], ["failed", t.failed], ["not_run", t.not_run]], "Test cases", "test cases");
+  epicCounts = new Map(overview.epics.map((counts) => [counts.epic_id, counts]));
+  for (const epicId of epicMeters.keys()) drawEpicMeter(epicId);
   const sprint = overview.active_sprint;
   overviewSprintId = sprint ? sprint.id : null;
   $("ov-sprint").textContent = sprint ? sprint.name : "";
@@ -929,6 +1092,17 @@ $("ov-sprint").addEventListener("click", async () => {
     $("board-panel").scrollIntoView({ block: "start" });
   } catch (error) { showError(error); }
 });
+
+// Each epic's bar: its requirements per status, from the overview (any list filter aside).
+function drawEpicMeter(epicId) {
+  const meter = epicMeters.get(epicId);
+  if (!meter) return;
+  const counts = epicCounts.get(epicId) || { total: 0, verified: 0, failed: 0, waiting_for_tests: 0 };
+  setHidden(meter.bar, counts.total === 0);
+  if (counts.total > 0) drawBar(meter.bar, "epic:" + epicId, requirementParts(counts), "Epic requirements", "requirements");
+  meter.text.textContent = counts.total === 0 ? "No requirements"
+    : counts.verified + " verified · " + counts.failed + " failed · " + counts.waiting_for_tests + " waiting";
+}
 
 // --- Projects -----------------------------------------------------------------
 
@@ -1082,10 +1256,17 @@ const loadEpics = pagedList({
     include_archived: $("epics-archived").checked,
     priority: $("epics-priority").value,
   }),
+  onReset: () => epicMeters.clear(),
   render: (epic) => {
     const li = el("li");
     const row = el("div", null, "row");
     row.append(el("strong", epic.title, "grow"));
+    const meter = el("div", null, "row small meter");
+    const bar = svgEl("svg");
+    const text = el("span", null, "muted");
+    meter.append(bar, text);
+    epicMeters.set(epic.id, { bar, text });
+    drawEpicMeter(epic.id);
     row.append(el("span", epic.priority, "badge " + epic.priority));
     if (epic.archived_at) row.append(el("span", "archived", "badge"));
     const toggle = el("button", epic.archived_at ? "Unarchive" : "Archive");
@@ -1101,7 +1282,7 @@ const loadEpics = pagedList({
       } catch (error) { showError(error); }
     });
     row.append(toggle);
-    li.append(row);
+    li.append(row, meter);
     if (epic.description) li.append(el("p", epic.description, "pre muted small"));
     return li;
   },
@@ -1424,11 +1605,47 @@ $("link-requirement-add").addEventListener("click", async () => {
 
 // --- Runs and step results ----------------------------------------------------------
 
+// Run history strip: one square per loaded run, newest first, with the counts as text.
+const STRIP_STEP = 13;  // a 10 px square and a 3 px gap
+let stripRuns = [];
+
+function resetRunStrip() {
+  stripRuns = [];
+  $("run-strip").replaceChildren();
+  startChart($("run-strip"), "runs:" + currentTestCase.id, "strip");
+  drawRunStrip();
+}
+
+function addToRunStrip(run) {
+  const square = svgEl("rect", { class: "seg " + run.status, x: stripRuns.length * STRIP_STEP, y: 0, width: 10, height: 10, rx: 2 });
+  const title = svgEl("title");
+  title.textContent = "Run #" + run.id + ": " + STATUS_LABELS[run.status].toLowerCase();
+  square.append(title);
+  $("run-strip").append(square);
+  stripRuns.push(run.status);
+  drawRunStrip();
+}
+
+function drawRunStrip() {
+  const strip = $("run-strip");
+  const count = (status) => stripRuns.filter((s) => s === status).length;
+  const text = stripRuns.length + (stripRuns.length === 1 ? " run: " : " runs: ") + count("passed") + " passed, "
+    + count("failed") + " failed, " + count("not_run") + " not run";
+  setHidden(strip, stripRuns.length === 0);
+  strip.setAttribute("width", String(Math.max(stripRuns.length * STRIP_STEP - 3, 0)));
+  strip.setAttribute("height", "10");
+  strip.setAttribute("viewBox", "0 0 " + Math.max(stripRuns.length * STRIP_STEP - 3, 1) + " 10");
+  strip.setAttribute("aria-label", "Run history, newest first: " + text);
+  $("run-strip-text").textContent = stripRuns.length === 0 ? "" : text;
+}
+
 const loadRuns = pagedList({
   listId: "runs-list", moreId: "runs-more", empty: "No runs yet.",
   segments: () => ["test-cases", currentTestCase.id, "runs"],
   params: () => ({}),
+  onReset: resetRunStrip,
   render: (run) => {
+    addToRunStrip(run);
     const li = el("li", null, "row");
     const open = el("button", "Run #" + run.id + " · " + new Date(run.created_at).toLocaleString(), "link grow");
     open.type = "button";
@@ -1436,7 +1653,7 @@ const loadRuns = pagedList({
     li.append(open);
     if (run.tester_name) li.append(el("span", run.tester_name, "muted small"));
     li.append(statusBadge(run.status));
-    li.append(el("span", run.passed + "✓ " + run.failed + "✗ " + run.not_run + "·", "muted small"));
+    li.append(el("span", resultCounts(run), "muted small counts"));
     return li;
   },
 });
@@ -1598,8 +1815,11 @@ const loadSprints = pagedList({
     open.type = "button";
     open.addEventListener("click", () => selectSprint(sprint.id).catch(showError));
     row.append(open, el("span", STATUS_LABELS[sprint.state], "badge"));
-    // The sprint's live summary next to its name (slide 4).
-    row.append(el("span", summaryText(sprint.summary), "muted small"));
+    // The sprint's live summary next to its name (slide 4), as a bar and as text.
+    const bar = svgEl("svg");
+    drawBar(bar, "sprint:" + sprint.id, requirementParts(sprint.summary), "Sprint requirements", "requirements");
+    setHidden(bar, sprint.summary.total === 0);
+    row.append(bar, el("span", summaryText(sprint.summary), "muted small"));
     li.append(row);
     return li;
   },
@@ -1694,17 +1914,14 @@ async function loadBoard(sprintId) {
   showTestResults(results);
 }
 
-// The thin bar: each part's width is its share of the counts (CSS flex-grow), no maths here.
+// The sprint's test results: a stacked bar (drawBar) and the three counts as text.
 function showTestResults(results) {
-  const total = results.passed + results.failed + results.not_run;
-  for (const key of Object.keys(results)) {
-    $("bar-" + key).style.flexGrow = String(results[key]);
-    $("results-" + key).textContent = String(results[key]);
-  }
-  $("results-bar").hidden = total === 0;
+  const parts = [["passed", results.passed], ["failed", results.failed], ["not_run", results.not_run]];
+  const total = sumOf(parts);
+  drawBar($("results-bar"), "sprint-results", parts, "Test results", "test results");
+  for (const [name, count] of parts) $("results-" + name).textContent = String(count);
+  setHidden($("results-bar"), total === 0);
   $("results-empty").hidden = total !== 0;
-  $("results-bar").setAttribute("aria-label",
-    results.passed + " passed, " + results.failed + " failed, " + results.not_run + " not run");
 }
 
 function boardCard(card, sprint) {
@@ -1715,8 +1932,7 @@ function boardCard(card, sprint) {
   const facts = el("div", null, "row small");
   if (card.epic_title) facts.append(el("span", card.epic_title, "badge " + (card.epic_priority || "")));
   const t = card.tests;
-  facts.append(el("span", t.linked + (t.linked === 1 ? " test" : " tests") + " · " + t.passed + " passed · "
-    + t.failed + " failed · " + t.not_run + " not run", "muted"));
+  facts.append(el("span", t.linked + (t.linked === 1 ? " test" : " tests") + " · " + resultCounts(t), "muted counts"));
   if (card.deleted) facts.append(el("span", "deleted since", "badge"));
   if (sprint.state === "closed" && card.live_status !== card.status && !card.deleted) {
     facts.append(el("span", "now: " + STATUS_LABELS[card.live_status], "badge status-" + card.live_status));

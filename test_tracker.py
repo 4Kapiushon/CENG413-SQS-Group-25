@@ -349,14 +349,18 @@ const vm = require("vm"), fs = require("fs");
 const [pagePath, scenarioJson] = process.argv.slice(2);
 const scenario = JSON.parse(scenarioJson);
 
+let nodeCount = 0;
 function makeNode(tag) {
   return {
+    uid: ++nodeCount,  // identity: a node updated in place keeps its uid
     tag, listeners: {}, children: [], attrs: {}, dataset: {}, elements: [],
     hidden: false, checked: false, disabled: false, value: "", textContent: "", className: "", style: {},
+    classLog: [],  // every class an SVG chart was given, in order (the draw-in check)
     addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
     append(...nodes) { this.children.push(...nodes); },
     replaceChildren(...nodes) { this.children = nodes; },
-    setAttribute(key, value) { this.attrs[key] = value; },
+    setAttribute(key, value) { this.attrs[key] = value; if (key === "class") this.classLog.push(value); },
+    removeAttribute(key) { delete this.attrs[key]; },
     reset() {},
   };
 }
@@ -385,6 +389,7 @@ const document = {
   visibilityState: "visible",
   getElementById: byId,
   createElement: makeNode,
+  createElementNS: (ns, tag) => Object.assign(makeNode(tag), { ns }),
   querySelectorAll: () => [],
 };
 const window = { location: { origin: "http://page.test" }, addEventListener() {} };
@@ -409,7 +414,9 @@ async function fetch(url, init) {
     return { ok: true, status: 200, json: async () => ({
       requirements: { total: 9, waiting_for_tests: 2, failed: 3, verified: 4 },
       test_cases: { total: 12, passed: 5, failed: 6, not_run: 1 },
-      active_sprint: { id: scenario.sprint_id, name: scenario.sprint_name || "Sprint 1" } }) };
+      active_sprint: { id: scenario.sprint_id, name: scenario.sprint_name || "Sprint 1" },
+      epics: scenario.no_epic_counts ? [] : [
+        { epic_id: scenario.epic_id, total: 4, waiting_for_tests: 1, failed: 1, verified: 2 }] }) };
   }
   if (scenario.fail && path.includes(scenario.fail)) {
     return { ok: false, status: 422, json: async () => ({ detail: [{ loc: ["query", "limit"], msg: "bad" }] }) };
@@ -434,6 +441,10 @@ async function fetch(url, init) {
     body = { id: scenario.project_id, name: "P", archived_at: null, my_role: scenario.role };
   }
   if (/^\/api\/test-cases\/\d+$/.test(path)) body = { ...listItem(scenario.test_case_id), steps: [step] };
+  if (/^\/api\/test-cases\/\d+\/runs$/.test(path)) {  // newest first: failed, passed, not run, failed
+    body.items = ["failed", "passed", "not_run", "failed"].map((status, i) => (
+      { ...listItem(scenario.run_id - i), status }));
+  }
   if (/^\/api\/sprints\/\d+\/board$/.test(path)) {
     const card = { ...listItem(scenario.requirement_id), status: "failed", live_status: "failed",
                    epic_title: "E", epic_priority: "high" };
@@ -455,6 +466,34 @@ async function fetch(url, init) {
   return { ok: true, status: 200, json: async () => body };
 }
 
+// The SVG charts the page drew: fixed ones by id, and those inside the sprint and epic rows.
+function chartOf(svg) {
+  return {
+    ns: svg.ns || null, classLog: svg.classLog, role: svg.attrs.role || null,
+    aria: svg.attrs["aria-label"] || null, hidden: "hidden" in svg.attrs, width: svg.attrs.width || null,
+    parts: svg.children.map((c) => ({
+      uid: c.uid, tag: c.tag, ns: c.ns || null, cls: c.attrs.class || null, x: c.attrs.x ?? null, width: c.attrs.width ?? null,
+      dash: c.attrs["stroke-dasharray"] || null, offset: c.attrs["stroke-dashoffset"] || null,
+      title: (c.children[0] && c.children[0].textContent) || null, text: c.textContent || null })),
+  };
+}
+function svgsIn(node, found = []) {
+  if (!node || typeof node !== "object") return found;
+  if (node.tag === "svg") found.push(chartOf(node));
+  for (const child of node.children || []) svgsIn(child, found);
+  return found;
+}
+function texts(node, found = []) {
+  if (!node || typeof node !== "object") return found;
+  if (node.textContent) found.push(node.textContent);
+  for (const child of node.children || []) texts(child, found);
+  return found;
+}
+const chartsOf = () => ({
+  donut: chartOf(byId("ov-req-donut")), testCases: chartOf(byId("ov-tc-bar")),
+  results: chartOf(byId("results-bar")), strip: chartOf(byId("run-strip")),
+  sprints: svgsIn(byId("sprints-list")), epics: svgsIn(byId("epics-list")),
+});
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 const fire = async (id, type) => { for (const fn of byId(id).listeners[type] || []) fn(); await settle(); };
 
@@ -519,6 +558,14 @@ const fire = async (id, type) => { for (const fn of byId(id).listeners[type] || 
     await context.uploadEvidence(scenario.run_id, 1, file).catch(context.showError);
     await context.removeEvidence(scenario.run_id, scenario.evidence_id).catch(context.showError);
   }
+  let chartsBefore = null;
+  if (scenario.redraw) {  // later redraws: after a change, the 15 s board refresh, a reloaded list
+    chartsBefore = chartsOf();
+    await context.loadOverview();
+    await context.loadBoard(scenario.sprint_id);
+    byId("epics-priority").value = "low"; await fire("epics-priority", "change");
+    await context.loadOverview();
+  }
   if (scenario.delete_requirement) {  // a change that reloads nothing else, then wait for the overview
     requested.length = 0;
     await context.api(["requirements", scenario.requirement_id], { method: "DELETE" }).catch(context.showError);
@@ -539,14 +586,18 @@ const fire = async (id, type) => { for (const fn of byId(id).listeners[type] || 
     shownSaved,
     loginShown: byId("auth-panel").hidden === false && byId("app").hidden === true,
     runView,
-    tiles: Object.fromEntries(["ov-verified", "ov-total", "ov-req-failed", "ov-req-waiting", "ov-tc-total",
+    tiles: Object.fromEntries(["ov-verified", "ov-total", "ov-tc-total",
       "ov-tc-passed", "ov-tc-failed", "ov-tc-not_run", "ov-sprint", "stat-verified", "stat-failed",
       "stat-waiting", "board-summary", "results-passed", "results-failed", "results-not_run"]
       .map((id) => [id, byId(id).textContent])),
     sprintLink: { hidden: byId("ov-sprint").hidden, noneHidden: byId("ov-sprint-none").hidden },
-    bar: Object.fromEntries(["passed", "failed", "not_run"].map((k) => [k, byId("bar-" + k).style.flexGrow])),
-    barHidden: byId("results-bar").hidden,
+
     boardText,
+    charts: chartsOf(),
+    chartsBefore,
+    stripText: byId("run-strip-text").textContent,
+    legend: texts(byId("ov-req-legend")),
+    runRows: texts(byId("runs-list")),
   }));
 })().catch((error) => { console.error(error); process.exit(1); });
 """
@@ -751,8 +802,8 @@ def test_overview_tiles_show_the_server_counts_through_apiurl(tmp_path):
     page = run_page(tmp_path, project_id=7, sprint_id=8, sprint_name=name)
     assert "/api/projects/7/overview" in [r["url"] for r in page["requested"]]
     tiles = page["tiles"]
-    assert (tiles["ov-verified"], tiles["ov-total"], tiles["ov-req-failed"], tiles["ov-req-waiting"]) == (
-        "4", "of 9", "3", "2")
+    assert (tiles["ov-verified"], tiles["ov-total"]) == ("4", "of 9")
+    assert page["legend"] == ["Verified ", "4", " (44%)", "Failed ", "3", " (33%)", "Waiting for tests ", "2", " (22%)"]
     assert (tiles["ov-tc-total"], tiles["ov-tc-passed"], tiles["ov-tc-failed"], tiles["ov-tc-not_run"]) == (
         "(12)", "5", "6", "1")
     assert tiles["ov-sprint"] == name  # the sprint's name is text, never HTML
@@ -767,9 +818,10 @@ def test_sprint_tiles_and_test_results_bar_come_from_the_board(tmp_path):
     assert (tiles["stat-verified"], tiles["stat-failed"], tiles["stat-waiting"]) == ("0", "1", "0")
     assert tiles["board-summary"] == "of 1 requirement"
     # Test counts summed over the three cards: passed 0+2+1, failed 1+0+0, not run 0+0+2.
-    assert page["bar"] == {"passed": "3", "failed": "1", "not_run": "2"}
     assert (tiles["results-passed"], tiles["results-failed"], tiles["results-not_run"]) == ("3", "1", "2")
-    assert page["barHidden"] is False
+    results = page["charts"]["results"]
+    assert [(p["x"], p["width"]) for p in results["parts"][1:]] == [("0", "50"), ("50", "16.67"), ("66.67", "33.33")]
+    assert results["hidden"] is False
 
 
 @needs_node
@@ -811,3 +863,110 @@ def test_board_cards_spell_out_their_test_counts(tmp_path):
     assert "2 tests · 2 passed · 0 failed · 0 not run" in board["verified"]
     assert "3 tests · 1 passed · 0 failed · 2 not run" in board["waiting_for_tests"]
     assert not any(mark in text for texts in board.values() for text in texts for mark in "✓✗")
+
+
+# --- Charts (inline SVG) --------------------------------------------------------------------
+
+SVG = "http://www.w3.org/2000/svg"
+
+
+def _segments(chart):
+    return [p for p in chart["parts"] if p["cls"] and p["cls"].startswith("seg ")]
+
+
+@needs_node
+def test_every_chart_is_svg_with_an_aria_label_and_segment_titles(tmp_path):
+    charts = run_page(tmp_path)["charts"]
+    every = [charts["donut"], charts["testCases"], charts["results"], charts["strip"], *charts["sprints"], *charts["epics"]]
+    assert len(every) == 6
+    for chart in every:
+        assert chart["role"] == "img" and chart["aria"], chart
+    for chart in [*charts["sprints"], *charts["epics"]]:  # made by the script (the others are in the markup)
+        assert chart["ns"] == SVG, chart
+        assert all(part["ns"] == SVG for part in chart["parts"]), chart  # createElementNS, not createElement
+        assert all(part["title"] for part in _segments(chart)), chart
+
+
+@needs_node
+def test_donut_segments_come_from_the_requirement_counts(tmp_path):
+    donut = run_page(tmp_path)["charts"]["donut"]  # 4 verified, 3 failed, 2 waiting of 9
+    segments = _segments(donut)
+    assert [(p["cls"], p["dash"], p["offset"]) for p in segments] == [
+        ("seg verified", "44.44 55.56", "25"),
+        ("seg failed", "33.33 66.67", "80.56"),
+        ("seg waiting_for_tests", "22.22 77.78", "47.23"),
+    ]
+    assert [p["title"] for p in segments] == [
+        "Verified: 4 of 9 requirements (44%)", "Failed: 3 of 9 requirements (33%)",
+        "Waiting for tests: 2 of 9 requirements (22%)"]
+    assert donut["parts"][-1]["text"] == "9"  # the total in the middle
+    assert donut["aria"] == "Requirements: 4 verified, 3 failed, 2 waiting for tests, 9 requirements in all"
+
+
+@needs_node
+def test_test_case_bar_widths_come_from_the_counts(tmp_path):
+    bar = run_page(tmp_path)["charts"]["testCases"]  # 5 passed, 6 failed, 1 not run of 12
+    assert [(p["cls"], p["x"], p["width"]) for p in _segments(bar)] == [
+        ("seg passed", "0", "41.67"), ("seg failed", "41.67", "50"), ("seg not_run", "91.67", "8.33")]
+    assert _segments(bar)[1]["title"] == "Failed: 6 of 12 test cases (50%)"
+    assert bar["aria"] == "Test cases: 5 passed, 6 failed, 1 not run, 12 test cases in all"
+
+
+@needs_node
+def test_sprint_row_bar_comes_from_its_summary(tmp_path):
+    [sprint] = run_page(tmp_path)["charts"]["sprints"]  # summary: 1 failed of 1
+    assert [(p["cls"], p["width"]) for p in _segments(sprint)] == [
+        ("seg verified", "0"), ("seg failed", "100"), ("seg waiting_for_tests", "0")]
+    assert "1 failed" in sprint["aria"]
+
+
+@needs_node
+def test_epic_bar_comes_from_the_overview_and_an_empty_epic_says_so(tmp_path):
+    page = run_page(tmp_path, epic_id=3)
+    [epic] = page["charts"]["epics"]  # epic 3: 2 verified, 1 failed, 1 waiting
+    assert [(p["cls"], p["x"], p["width"]) for p in _segments(epic)] == [
+        ("seg verified", "0", "50"), ("seg failed", "50", "25"), ("seg waiting_for_tests", "75", "25")]
+    assert epic["hidden"] is False
+    page = run_page(tmp_path, epic_id=3, no_epic_counts=True)
+    [epic] = page["charts"]["epics"]
+    assert epic["hidden"] is True
+    assert "nan" not in str(epic).lower()
+
+
+@needs_node
+def test_run_strip_has_a_square_per_run_newest_first_and_the_counts_as_text(tmp_path):
+    page = run_page(tmp_path, run_id=20)
+    strip = page["charts"]["strip"]
+    assert [(p["cls"], p["x"], p["title"]) for p in strip["parts"]] == [
+        ("seg failed", "0", "Run #20: failed"), ("seg passed", "13", "Run #19: passed"),
+        ("seg not_run", "26", "Run #18: not run"), ("seg failed", "39", "Run #17: failed")]
+    assert strip["width"] == "49"
+    assert page["stripText"] == "4 runs: 1 passed, 2 failed, 1 not run"
+    assert strip["aria"] == "Run history, newest first: 4 runs: 1 passed, 2 failed, 1 not run"
+
+
+@needs_node
+def test_charts_draw_in_once_and_later_redraws_update_in_place(tmp_path):
+    page = run_page(tmp_path, redraw=True)
+    charts, before = page["charts"], page["chartsBefore"]
+    # Fixed charts: given the draw-in class once, on their first draw; redraws never again.
+    for name in ("donut", "testCases", "results"):
+        log = charts[name]["classLog"]
+        assert sum("intro" in c for c in log) == 1 and "intro" in log[0], (name, log)
+        # Updated in place: the very same segment elements, not new ones.
+        assert [p["uid"] for p in charts[name]["parts"]] == [p["uid"] for p in before[name]["parts"]], name
+    # Reloaded lists make new rows: the same epic's bar does not draw in a second time.
+    [epic] = charts["epics"]
+    assert all("intro" not in c for c in epic["classLog"]), epic["classLog"]
+    [sprint] = charts["sprints"]
+    assert all("intro" not in c for c in sprint["classLog"]), sprint["classLog"]
+
+
+@needs_node
+def test_run_rows_spell_out_their_step_counts(tmp_path):
+    page = run_page(tmp_path)
+    assert page["runRows"].count("0 passed · 1 failed · 0 not run") == 4  # one per run in the list
+    shown = page["runRows"] + [t for texts in page["boardText"].values() for t in texts]
+    assert not any(mark in text for text in shown for mark in "✓✗")
+    html = TRACKER_PAGE.read_text(encoding="utf-8")
+    assert "✓" not in html and "✗" not in html  # the old form is gone everywhere
